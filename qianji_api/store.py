@@ -1,0 +1,490 @@
+"""本地持久化：凭据、账单缓存、增量水印。
+
+设计取舍：
+- 账单整条以 raw JSON 原文保存，同时把常用字段抽成列用于索引/筛选，
+  这样上游加字段不会导致解析失败。
+- 增量水印按账本(bookid)分别保存，直接采用服务端回传的 lasttimes，
+  不在本地自增。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+ORDER_SQL = {
+    "time_desc": "bill_time DESC, id DESC",
+    "time_asc": "bill_time ASC, id ASC",
+    "amount_desc": "ABS(money) DESC, bill_time DESC",
+    "amount_asc": "ABS(money) ASC, bill_time DESC",
+    "updated_desc": "updatetime DESC, bill_time DESC",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS credential (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    email      TEXT NOT NULL,
+    pwd_hash   TEXT NOT NULL,
+    uid        TEXT,
+    user_name  TEXT,
+    utoken     TEXT,
+    devid      TEXT NOT NULL,
+    devname    TEXT NOT NULL,
+    books      TEXT,
+    login_at   REAL
+);
+
+CREATE TABLE IF NOT EXISTS bill (
+    id          TEXT PRIMARY KEY,
+    bookid      INTEGER,
+    bill_time   INTEGER,
+    money       REAL,
+    type        INTEGER,
+    cateid      INTEGER,
+    assetid     INTEGER,
+    fromid      INTEGER,
+    targetid    INTEGER,
+    remark      TEXT,
+    status      INTEGER,
+    updatetime  INTEGER,
+    raw         TEXT NOT NULL,
+    synced_at   REAL
+);
+CREATE INDEX IF NOT EXISTS idx_bill_time ON bill(bill_time DESC);
+CREATE INDEX IF NOT EXISTS idx_bill_book ON bill(bookid, bill_time DESC);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    bookid      INTEGER PRIMARY KEY,
+    last_time   INTEGER NOT NULL,
+    updated_at  REAL
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    bill_id     TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    before_json TEXT,
+    after_json  TEXT,
+    source      TEXT,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_bill ON audit(bill_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit(created_at DESC);
+"""
+
+
+class Store:
+    def __init__(self, db_path: str | Path):
+        self.path = Path(db_path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=10.0)
+        self.conn.row_factory = sqlite3.Row
+        # 服务是多线程的（FastAPI 同步端点跑在线程池），WAL + 忙等待避免并发写冲突
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.execute("PRAGMA busy_timeout=8000")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    # ---------- 凭据 ----------
+
+    def get_credential(self) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM credential WHERE id = 1").fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        try:
+            data["books"] = json.loads(data["books"]) if data.get("books") else []
+        except json.JSONDecodeError:
+            data["books"] = []
+        return data
+
+    def save_credential(self, **fields: Any) -> None:
+        cur = self.get_credential() or {}
+        merged = {
+            "email": fields.get("email", cur.get("email", "")),
+            "pwd_hash": fields.get("pwd_hash", cur.get("pwd_hash", "")),
+            "uid": fields.get("uid", cur.get("uid", "")),
+            "user_name": fields.get("user_name", cur.get("user_name", "")),
+            "utoken": fields.get("utoken", cur.get("utoken", "")),
+            "devid": fields.get("devid", cur.get("devid") or str(uuid.uuid4())),
+            "devname": fields.get("devname", cur.get("devname") or "qianji-api"),
+            "books": json.dumps(fields.get("books", cur.get("books") or []), ensure_ascii=False),
+            "login_at": fields.get("login_at", time.time()),
+        }
+        self.conn.execute(
+            """INSERT INTO credential (id, email, pwd_hash, uid, user_name, utoken, devid, devname, books, login_at)
+               VALUES (1, :email, :pwd_hash, :uid, :user_name, :utoken, :devid, :devname, :books, :login_at)
+               ON CONFLICT(id) DO UPDATE SET
+                 email=excluded.email, pwd_hash=excluded.pwd_hash, uid=excluded.uid,
+                 user_name=excluded.user_name, utoken=excluded.utoken, devid=excluded.devid,
+                 devname=excluded.devname, books=excluded.books, login_at=excluded.login_at""",
+            merged,
+        )
+        self.conn.commit()
+
+    def set_token(self, utoken: str) -> None:
+        self.conn.execute("UPDATE credential SET utoken = ? WHERE id = 1", (utoken,))
+        self.conn.commit()
+
+    # ---------- 同步水印 ----------
+
+    def get_sync_times(self) -> dict[str, int]:
+        rows = self.conn.execute("SELECT bookid, last_time FROM sync_state").fetchall()
+        return {str(r["bookid"]): int(r["last_time"]) for r in rows}
+
+    def set_sync_time(self, bookid: int, last_time: int) -> None:
+        self.conn.execute(
+            """INSERT INTO sync_state (bookid, last_time, updated_at) VALUES (?,?,?)
+               ON CONFLICT(bookid) DO UPDATE SET last_time=excluded.last_time, updated_at=excluded.updated_at""",
+            (bookid, last_time, time.time()),
+        )
+        self.conn.commit()
+
+    def reset_sync_state(self) -> None:
+        self.conn.execute("DELETE FROM sync_state")
+        self.conn.commit()
+
+    # ---------- 账单 ----------
+
+    def upsert_bills(self, bills: list[dict[str, Any]]) -> int:
+        now = time.time()
+        rows = []
+        for b in bills:
+            try:
+                bid = str(b.get("id"))
+                if not bid or bid == "None":
+                    continue
+                # 19 位账单 ID 超出 JS 安全整数范围，统一以字符串落库/对外输出
+                normalized = dict(b)
+                normalized["id"] = bid
+                rows.append(
+                    (
+                        bid,
+                        _int(b.get("bookid"), -1),
+                        _int(b.get("time") or b.get("createtime"), 0),
+                        _float(b.get("money")),
+                        _int(b.get("type"), 0),
+                        _int(b.get("cateid"), 0),
+                        _int(b.get("assetid"), 0),
+                        _int(b.get("fromid"), 0),
+                        _int(b.get("targetid"), 0),
+                        str(b.get("remark") or ""),
+                        _int(b.get("status"), 1),
+                        _int(b.get("updatetime"), 0),
+                        json.dumps(normalized, ensure_ascii=False),
+                        now,
+                    )
+                )
+            except Exception:
+                continue
+        if not rows:
+            return 0
+        self.conn.executemany(
+            """INSERT INTO bill (id, bookid, bill_time, money, type, cateid, assetid, fromid, targetid,
+                                 remark, status, updatetime, raw, synced_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(id) DO UPDATE SET
+                 bookid=excluded.bookid, bill_time=excluded.bill_time, money=excluded.money,
+                 type=excluded.type, cateid=excluded.cateid, assetid=excluded.assetid,
+                 fromid=excluded.fromid, targetid=excluded.targetid, remark=excluded.remark,
+                 status=excluded.status, updatetime=excluded.updatetime, raw=excluded.raw,
+                 synced_at=excluded.synced_at""",
+            rows,
+        )
+        self.conn.commit()
+        return len(rows)
+
+    def delete_bills(self, ids: list[Any]) -> int:
+        keys = [(str(i),) for i in ids if i is not None]
+        if not keys:
+            return 0
+        self.conn.executemany("DELETE FROM bill WHERE id = ?", keys)
+        self.conn.commit()
+        return len(keys)
+
+    def query_bills(
+        self,
+        *,
+        q: str | None = None,
+        since: int | None = None,
+        until: int | None = None,
+        book_id: int | None = None,
+        bill_type: int | None = None,
+        cateid: int | None = None,
+        assetid: int | None = None,
+        tag: str | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        order: str = "time_desc",
+    ) -> list[dict[str, Any]]:
+        sql, args = self._build_where(
+            q=q,
+            since=since,
+            until=until,
+            book_id=book_id,
+            bill_type=bill_type,
+            cateid=cateid,
+            assetid=assetid,
+            tag=tag,
+            min_amount=min_amount,
+            max_amount=max_amount,
+        )
+        stmt = "SELECT raw FROM bill" + sql + f" ORDER BY {ORDER_SQL.get(order, ORDER_SQL['time_desc'])} LIMIT ? OFFSET ?"
+        rows = self.conn.execute(stmt, [*args, limit, offset]).fetchall()
+        return [json.loads(r["raw"]) for r in rows]
+
+    def count_filtered(
+        self,
+        *,
+        q: str | None = None,
+        since: int | None = None,
+        until: int | None = None,
+        book_id: int | None = None,
+        bill_type: int | None = None,
+        cateid: int | None = None,
+        assetid: int | None = None,
+        tag: str | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
+    ) -> int:
+        sql, args = self._build_where(
+            q=q,
+            since=since,
+            until=until,
+            book_id=book_id,
+            bill_type=bill_type,
+            cateid=cateid,
+            assetid=assetid,
+            tag=tag,
+            min_amount=min_amount,
+            max_amount=max_amount,
+        )
+        row = self.conn.execute("SELECT COUNT(*) c FROM bill" + sql, args).fetchone()
+        return int(row["c"])
+
+    def _build_where(self, **kw: Any) -> tuple[str, list[Any]]:
+        where: list[str] = []
+        args: list[Any] = []
+        if kw.get("since") is not None:
+            where.append("bill_time >= ?")
+            args.append(kw["since"])
+        if kw.get("until") is not None:
+            where.append("bill_time <= ?")
+            args.append(kw["until"])
+        if kw.get("book_id") is not None:
+            where.append("bookid = ?")
+            args.append(kw["book_id"])
+        if kw.get("bill_type") is not None:
+            where.append("type = ?")
+            args.append(kw["bill_type"])
+        if kw.get("cateid") is not None:
+            where.append("cateid = ?")
+            args.append(kw["cateid"])
+        if kw.get("assetid") is not None:
+            where.append("(assetid = ? OR fromid = ? OR targetid = ?)")
+            args.extend([kw["assetid"]] * 3)
+        if kw.get("q"):
+            where.append("(remark LIKE ? OR raw LIKE ?)")
+            like = f"%{kw['q']}%"
+            args.extend([like, like])
+        if kw.get("tag"):
+            # 标签存在 raw JSON 的 extra.tags 里，按 JSON 字符串片段匹配
+            where.append("raw LIKE ?")
+            args.append(f'%"{kw["tag"]}"%')
+        if kw.get("min_amount") is not None:
+            where.append("ABS(money) >= ?")
+            args.append(kw["min_amount"])
+        if kw.get("max_amount") is not None:
+            where.append("ABS(money) <= ?")
+            args.append(kw["max_amount"])
+        return (" WHERE " + " AND ".join(where) if where else ""), args
+
+    def get_raw(self, bill_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT raw FROM bill WHERE id = ?", (str(bill_id),)).fetchone()
+        return json.loads(row["raw"]) if row else None
+
+    def all_filtered(self, **kw: Any) -> list[dict[str, Any]]:
+        """取筛选后的全部行（聚合用）。"""
+        limit = kw.pop("limit", 100000)
+        offset = kw.pop("offset", 0)
+        order = kw.pop("order", "time_desc")
+        return self.query_bills(limit=limit, offset=offset, order=order, **kw)
+
+
+    def count_bills(self) -> int:
+        return int(self.conn.execute("SELECT COUNT(*) c FROM bill").fetchone()["c"])
+
+    def latest_synced_at(self) -> float | None:
+        row = self.conn.execute("SELECT MAX(synced_at) t FROM bill").fetchone()
+        return float(row["t"]) if row and row["t"] else None
+
+    # ---------- kv ----------
+
+    def kv_get(self, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def kv_set(self, key: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO kv (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+        self.conn.commit()
+
+    # ---------- 审计 ----------
+
+    def add_audit(
+        self,
+        bill_id: str,
+        action: str,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        source: str = "api",
+    ) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO audit (bill_id, action, before_json, after_json, source, created_at) VALUES (?,?,?,?,?,?)",
+            (
+                str(bill_id),
+                action,
+                json.dumps(before, ensure_ascii=False) if before else None,
+                json.dumps(after, ensure_ascii=False) if after else None,
+                source,
+                time.time(),
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def latest_audit(self, bill_id: str, actions: tuple[str, ...] = ("update",)) -> dict[str, Any] | None:
+        marks = ",".join("?" * len(actions))
+        row = self.conn.execute(
+            f"SELECT * FROM audit WHERE bill_id = ? AND action IN ({marks}) ORDER BY id DESC LIMIT 1",
+            (str(bill_id), *actions),
+        ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["before"] = json.loads(item["before_json"]) if item.get("before_json") else None
+        item["after"] = json.loads(item["after_json"]) if item.get("after_json") else None
+        return item
+
+    def list_audit(self, limit: int = 50, offset: int = 0, bill_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM audit"
+        args: list[Any] = []
+        if bill_id:
+            sql += " WHERE bill_id = ?"
+            args.append(str(bill_id))
+        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+        args.extend([limit, offset])
+        rows = self.conn.execute(sql, args).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["before"] = json.loads(item["before_json"]) if item.get("before_json") else None
+            item["after"] = json.loads(item["after_json"]) if item.get("after_json") else None
+            out.append(item)
+        return out
+
+    def count_audit(self) -> int:
+        return int(self.conn.execute("SELECT COUNT(*) c FROM audit").fetchone()["c"])
+
+    # ---------- 备份 ----------
+
+    def backup(self, backup_dir: str | Path, keep: int = 14) -> str:
+        """用 sqlite 在线备份 API 复制一份，保留最近 keep 份。
+
+        文件名带毫秒并做撞名规避：只到秒的话，同一秒内连续两次备份
+        （例如「恢复前自动备份」紧跟着「手动备份」）会互相覆盖，
+        恢复时可能拿到被覆盖后的新数据。
+        """
+        target_dir = Path(backup_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        ms = int((now % 1) * 1000)
+        target = target_dir / f"qianji-{stamp}-{ms:03d}.db"
+        seq = 1
+        while target.exists():
+            target = target_dir / f"qianji-{stamp}-{ms:03d}-{seq}.db"
+            seq += 1
+
+        dst = sqlite3.connect(target)
+        try:
+            with dst:
+                self.conn.backup(dst)
+        finally:
+            dst.close()
+        files = sorted(target_dir.glob("qianji-*.db"))
+        for old in files[:-keep] if keep > 0 else []:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return str(target)
+
+    def backups(self, backup_dir: str | Path) -> list[dict[str, Any]]:
+        target_dir = Path(backup_dir)
+        if not target_dir.exists():
+            return []
+        out = []
+        for f in sorted(target_dir.glob("qianji-*.db"), reverse=True):
+            out.append({"name": f.name, "size": f.stat().st_size, "mtime": f.stat().st_mtime})
+        return out
+
+    TABLES_FOR_RESTORE = ("credential", "bill", "sync_state", "kv", "audit")
+
+    def restore_from(self, src_path: str | Path) -> int:
+        """用备份库的内容整体覆盖当前库（SQL 层，不碰文件）。
+
+        Windows 下 -wal/-shm 常被占用，删文件/换文件会 PermissionError，
+        一旦关连接再失败整个服务就瘫了。所以这里用 ATTACH + 逐表覆盖，
+        全程在同一个连接里完成，失败也不影响现有连接。
+        """
+        src = Path(src_path)
+        if not src.exists():
+            raise FileNotFoundError(src)
+
+        self.conn.execute("ATTACH DATABASE ? AS bk", (str(src),))
+        try:
+            present = {
+                row["name"]
+                for row in self.conn.execute("SELECT name FROM bk.sqlite_master WHERE type='table'").fetchall()
+            }
+            with self.conn:
+                for table in self.TABLES_FOR_RESTORE:
+                    if table not in present:
+                        continue
+                    self.conn.execute(f"DELETE FROM main.{table}")
+                    self.conn.execute(f"INSERT INTO main.{table} SELECT * FROM bk.{table}")
+        finally:
+            self.conn.execute("DETACH DATABASE bk")
+        return self.count_bills()
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0

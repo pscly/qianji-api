@@ -1,0 +1,16 @@
+services:
+  qianji-api:
+    build: .
+    image: qianji-api:1.0.0
+    container_name: qianji-api
+    restart: unless-stopped
+    ports:
+      # 局域网可用：0.0.0.0:50011（自家内网，按约定不做鉴权）
+      - "50011:50011"
+    environment:
+      QIANJI_DB_PATH: /data/qianji.db
+      QIANJI_CACHE_TTL: ${QIANJI_CACHE_TTL:-300}
+      # 如需对外暴露再启用下面两项
+      QIANJI_API_KEY: ${QIANJI_API_KEY:-}
+    volumes:
+      - ./data:/data

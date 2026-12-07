@@ -1,0 +1,15 @@
+{
+  "name": "qianji-api-frontend-tests",
+  "version": "4.0.0",
+  "private": true,
+  "description": "钱迹账单服务的前端交互回归测试（playwright-core + 系统 Chrome 无头）",
+  "scripts": {
+    "test:ui": "node tests/ui_check.js",
+    "test:py": "python -m pytest tests/test_core.py tests/test_extended.py -q"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  },
+  "keywords": ["qianji", "testing", "playwright"],
+  "license": "MIT"
+}

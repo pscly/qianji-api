@@ -1,0 +1,673 @@
+"""钱迹账单服务：查询 / 统计 / 修改 + 人类可读页面 + API 文档页。"""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .analytics import TYPE_LABELS_CN
+from .client import QianjiError
+from .service import QianjiService
+
+CN_TZ = timezone(timedelta(hours=8))
+
+logger = logging.getLogger(__name__)
+
+DB_PATH = os.environ.get("QIANJI_DB_PATH", "qianji.db")
+API_KEY = os.environ.get("QIANJI_API_KEY", "").strip()
+CACHE_TTL = int(os.environ.get("QIANJI_CACHE_TTL", "300"))
+STATIC_DIR = Path(__file__).parent / "static"
+
+_service: QianjiService | None = None
+
+
+def get_service() -> QianjiService:
+    global _service
+    if _service is None:
+        _service = QianjiService(
+            DB_PATH,
+            email=os.environ.get("QIANJI_EMAIL"),
+            password=os.environ.get("QIANJI_PASSWORD"),
+            cache_ttl=CACHE_TTL,
+            base_url=os.environ.get("QIANJI_BASE_URL") or None,
+        )
+    return _service
+
+
+def require_key(x_api_key: str | None = Header(default=None), authorization: str | None = Header(default=None)):
+    if not API_KEY:
+        return
+    supplied = x_api_key
+    if not supplied and authorization and authorization.lower().startswith("bearer "):
+        supplied = authorization[7:].strip()
+    if supplied != API_KEY:
+        raise HTTPException(status_code=401, detail="invalid api key")
+
+
+def _backup_worker(svc: QianjiService) -> None:
+    """每小时检查一次，跨天就备份一份账单库。"""
+    import time as _time
+
+    while True:
+        try:
+            svc.ensure_daily_backup()
+        except Exception:  # noqa: BLE001 - 后台线程不能因为一次失败退出
+            logger.exception("自动备份失败")
+        _time.sleep(3600)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        svc = get_service()
+        svc.ensure_daily_backup()
+    except Exception:  # noqa: BLE001
+        logger.exception("启动时备份失败")
+    threading.Thread(target=_backup_worker, args=(get_service(),), daemon=True).start()
+    yield
+
+
+app = FastAPI(
+    title="钱迹账单接口",
+    description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
+    version="4.0.0",
+    lifespan=lifespan,
+)
+
+Auth = Depends(require_key)
+
+
+# ---------------- 模型 ----------------
+
+
+# 允许通过 fields= 裁剪的账单字段（未知字段直接报错，不静默返回 null）
+BILL_FIELD_KEYS = {
+    "id", "userid", "type", "money", "remark", "status", "cateid", "time", "createtime",
+    "updatetime", "assetid", "fromid", "targetid", "descinfo", "fromact", "targetact",
+    "packid", "bookid", "bookname", "images", "platform", "username", "tags", "extra",
+}
+
+
+class LoginBody(BaseModel):
+    email: str = Field(..., description="钱迹登录邮箱")
+    password: str = Field(..., description="钱迹登录密码明文，仅用于换取 token")
+
+
+class BillPatch(BaseModel):
+    """只允许改这些字段；写错字段名会直接 422，值越界也会被拦下。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    money: float | None = Field(None, gt=0, description="金额，必须大于 0")
+    type: int | None = Field(None, ge=0, le=11, description="0支出 1收入 2转账 3不计入 4/6/7/9/10/11 借贷")
+    cateid: int | None = Field(None, description="分类 ID")
+    assetid: int | None = Field(None, description="资产 ID")
+    target_asset_id: int | None = Field(None, description="转账目标资产 ID")
+    remark: str | None = Field(None, max_length=500, description="备注，最长 500 字")
+    book_id: int | None = Field(None, description="账本 ID")
+    bill_time: str | int | None = Field(None, description="账单时间：YYYY-MM-DD / YYYY-MM-DD HH:MM:SS / 秒级时间戳")
+    tags: list[str] | None = Field(None, max_length=20, description="标签名称列表（最多 20 个），传 [] 清空")
+
+
+class BatchBody(BaseModel):
+    ids: list[str] = Field(..., description="账单 ID 列表，字符串形式，最多 200 条")
+    patch: BillPatch
+
+
+class RawBody(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+# ---------------- 异常 ----------------
+
+
+@app.exception_handler(QianjiError)
+def _qianji_error_handler(_request, exc: QianjiError):
+    status = 401 if exc.ec == 8888 else (500 if exc.ec == 400404 else 502)
+    return JSONResponse(status_code=status, content={"ok": False, "ec": exc.ec, "em": exc.em, "data": exc.data})
+
+
+@app.exception_handler(Exception)
+def _unhandled_handler(_request, exc: Exception):
+    logger.exception("未处理异常: %s", exc)
+    return JSONResponse(status_code=500, content={"ok": False, "error": f"服务内部错误: {exc}"})
+
+
+@app.exception_handler(StarletteHTTPException)
+def _http_handler(_request, exc: StarletteHTTPException):
+    # 统一错误外形：所有错误都带 ok/error，detail 保留原始信息
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"ok": False, "error": exc.detail, "detail": exc.detail},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+def _validation_handler(_request, exc: RequestValidationError):
+    first = exc.errors()[0] if exc.errors() else {}
+    msg = first.get("msg", "参数校验失败")
+    loc = ".".join(str(x) for x in first.get("loc", []) if x != "body")
+    return JSONResponse(
+        status_code=422,
+        content={"ok": False, "error": f"{loc}: {msg}" if loc else msg, "detail": exc.errors()},
+    )
+
+
+@app.exception_handler(LookupError)
+def _lookup_handler(_request, exc: LookupError):
+    return JSONResponse(status_code=404, content={"ok": False, "error": str(exc)})
+
+
+@app.exception_handler(ValueError)
+def _value_handler(_request, exc: ValueError):
+    return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+
+
+# ---------------- 页面 ----------------
+
+_NO_CACHE = {"Cache-Control": "no-store"}
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC_DIR / "index.html", headers=_NO_CACHE)
+
+
+@app.get("/api", include_in_schema=False)
+def api_docs():
+    return FileResponse(STATIC_DIR / "api.html", headers=_NO_CACHE)
+
+
+@app.get("/ui", include_in_schema=False)
+def ui_alias():
+    return FileResponse(STATIC_DIR / "index.html", headers=_NO_CACHE)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
+
+
+@app.get("/livez", include_in_schema=False)
+def livez():
+    """容器存活性探针：不要求认证，也不依赖上游，只证明进程还能响应。"""
+    return {"ok": True, "service": "qianji-api", "version": app.version}
+
+
+# ---------------- v1: 基础 ----------------
+
+V1 = "/api/v1"
+
+
+@app.get(f"{V1}/health", tags=["基础"], summary="健康检查与登录态", dependencies=[Auth])
+def health():
+    svc = get_service()
+    cred = svc.store.get_credential() or {}
+    return {
+        "ok": True,
+        "logged_in": bool(cred.get("utoken")),
+        "email": cred.get("email"),
+        "uid": cred.get("uid"),
+        "devid": cred.get("devid"),
+        "cached_bills": svc.store.count_bills(),
+        "last_sync_at": svc.store.latest_synced_at(),
+        "cache_ttl": svc.cache_ttl,
+    }
+
+
+@app.get(f"{V1}/meta", tags=["基础"], summary="账本/资产/分类/类型枚举", dependencies=[Auth])
+def meta(refresh: bool = Query(False, description="true 绕过 10 分钟缓存重新拉取")):
+    data = get_service().meta(refresh=refresh)
+    return {"ok": True, **data}
+
+
+@app.post(f"{V1}/sync", tags=["基础"], summary="同步账单", dependencies=[Auth])
+def sync_v1(full: bool = Query(False, description="true 清空水印做全量")):
+    return {"ok": True, **get_service().sync(full=full)}
+
+
+@app.post(f"{V1}/auth/login", tags=["基础"], summary="账号密码登录换取 token", dependencies=[Auth])
+def login_v1(body: LoginBody):
+    return {"ok": True, **get_service().login(body.email, body.password)}
+
+
+# ---------------- v1: 账单查询 ----------------
+
+
+@app.get(f"{V1}/bills", tags=["账单查询"], summary="账单列表（多条件筛选 + 排序 + 分页）", dependencies=[Auth])
+def bills_v1(
+    q: str | None = Query(None, description="关键词，匹配备注"),
+    since: str | None = Query(None, description="起始时间 YYYY-MM-DD 或秒级时间戳"),
+    until: str | None = Query(None, description="结束时间 YYYY-MM-DD 或秒级时间戳"),
+    book_id: int | None = Query(None, description="账本 ID，-1 为日常账本"),
+    type: int | None = Query(None, alias="type", description="0支出 1收入 2转账 3不计入"),
+    cateid: int | None = Query(None, description="分类 ID"),
+    assetid: int | None = Query(None, description="资产 ID（含转账双方）"),
+    tag: str | None = Query(None, description="标签名"),
+    min_amount: float | None = Query(None, description="金额下限（按绝对值）"),
+    max_amount: float | None = Query(None, description="金额上限（按绝对值）"),
+    order: str = Query("time_desc", pattern="^(time_desc|time_asc|amount_desc|amount_asc|updated_desc)$"),
+    limit: int = Query(50, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    refresh: bool = Query(False, description="true 先同步再查"),
+    fields: str | None = Query(None, description="逗号分隔，只返回这些字段（给 AI 省 token）"),
+):
+    result = get_service().list_bills(
+        q=q,
+        since=since,
+        until=until,
+        book_id=book_id,
+        bill_type=type,
+        cateid=cateid,
+        assetid=assetid,
+        tag=tag,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        order=order,
+        limit=limit,
+        offset=offset,
+        refresh=refresh,
+    )
+    if fields:
+        keys = [f.strip() for f in fields.split(",") if f.strip()]
+        if keys:
+            unknown = [k for k in keys if k not in BILL_FIELD_KEYS]
+            if unknown:
+                raise HTTPException(status_code=400, detail=f"fields 里有未知字段: {unknown}")
+            result["items"] = [{k: it.get(k) for k in keys} for it in result["items"]]
+            result["fields"] = keys
+    return {"ok": True, **result}
+
+
+@app.get(f"{V1}/bills/latest", tags=["账单查询"], summary="最新账单", dependencies=[Auth])
+def bills_latest_v1(limit: int = Query(20, ge=1, le=200), refresh: bool = Query(False)):
+    result = get_service().list_bills(limit=limit, offset=0, order="time_desc", refresh=refresh)
+    return {"ok": True, "count": len(result["items"]), "items": result["items"]}
+
+
+@app.get(f"{V1}/bills/{{bill_id}}", tags=["账单查询"], summary="账单详情", dependencies=[Auth])
+def bill_detail_v1(bill_id: str):
+    svc = get_service()
+    svc.refresh_if_stale()
+    raw = svc.store.get_raw(bill_id)
+    if raw is None:
+        svc.sync(full=True)
+        raw = svc.store.get_raw(bill_id)
+    if raw is None:
+        raise HTTPException(status_code=404, detail=f"账单 {bill_id} 不存在")
+    return {"ok": True, "item": raw}
+
+
+# ---------------- v1: 统计 ----------------
+
+
+@app.get(f"{V1}/stats/overview", tags=["统计"], summary="总览：本月/本年/累计 + 资产总额", dependencies=[Auth])
+def stats_overview(refresh: bool = Query(False)):
+    return {"ok": True, **get_service().stats_overview(refresh=refresh)}
+
+
+@app.get(f"{V1}/stats/monthly", tags=["统计"], summary="某月汇总（含分类与每日明细）", dependencies=[Auth])
+def stats_monthly(
+    month: str | None = Query(None, description="YYYY-MM，默认当月"),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_monthly(month=month, refresh=refresh)}
+
+
+@app.get(f"{V1}/stats/by-category", tags=["统计"], summary="按分类聚合", dependencies=[Auth])
+def stats_by_category(
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_by_category(since, until, book_id, refresh)}
+
+
+@app.get(f"{V1}/stats/by-asset", tags=["统计"], summary="按资产聚合", dependencies=[Auth])
+def stats_by_asset(
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_by_asset(since, until, book_id, refresh)}
+
+
+@app.get(f"{V1}/stats/by-tag", tags=["统计"], summary="按标签聚合", dependencies=[Auth])
+def stats_by_tag(
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_by_tag(since, until, book_id, refresh)}
+
+
+@app.get(f"{V1}/stats/daily", tags=["统计"], summary="按天聚合", dependencies=[Auth])
+def stats_daily(
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_daily(since, until, book_id, refresh)}
+
+
+@app.get(f"{V1}/stats/trend", tags=["统计"], summary="月度趋势", dependencies=[Auth])
+def stats_trend(
+    months: int = Query(12, ge=1, le=120, description="返回最近几个月"),
+    refresh: bool = Query(False),
+):
+    return {"ok": True, **get_service().stats_trend(months=months, refresh=refresh)}
+
+
+@app.get(f"{V1}/stats/weekday", tags=["统计"], summary="按星期分布", dependencies=[Auth])
+def stats_weekday(refresh: bool = Query(False)):
+    return {"ok": True, **get_service().stats_weekday(refresh=refresh)}
+
+
+@app.get(f"{V1}/stats/insights", tags=["统计"], summary="记账洞察：连续天数/环比/日均/最大单笔/异常支出", dependencies=[Auth])
+def stats_insights(refresh: bool = Query(False)):
+    return {"ok": True, **get_service().stats_insights(refresh=refresh)}
+
+
+@app.get(f"{V1}/stats/filtered", tags=["统计"], summary="当前筛选条件下的收支小结", dependencies=[Auth])
+def stats_filtered(
+    q: str | None = Query(None),
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    type: int | None = Query(None),
+    cateid: int | None = Query(None),
+    assetid: int | None = Query(None),
+    tag: str | None = Query(None),
+    min_amount: float | None = Query(None),
+    max_amount: float | None = Query(None),
+    refresh: bool = Query(False),
+):
+    return {
+        "ok": True,
+        **get_service().filtered_summary(
+            q=q,
+            since=since,
+            until=until,
+            book_id=book_id,
+            bill_type=type,
+            cateid=cateid,
+            assetid=assetid,
+            tag=tag,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            refresh=refresh,
+        ),
+    }
+
+
+# ---------------- v1: 元数据列表 ----------------
+
+
+@app.get(f"{V1}/books", tags=["元数据"], summary="账本列表", dependencies=[Auth])
+def books_v1():
+    return {"ok": True, "items": get_service().books()}
+
+
+@app.get(f"{V1}/assets", tags=["元数据"], summary="资产列表（含各资产余额）", dependencies=[Auth])
+def assets_v1():
+    return {"ok": True, "items": get_service().assets()}
+
+
+@app.get(f"{V1}/categories", tags=["元数据"], summary="分类列表", dependencies=[Auth])
+def categories_v1():
+    return {"ok": True, "items": get_service().categories()}
+
+
+@app.get(f"{V1}/tags", tags=["元数据"], summary="标签列表（从账单里聚合）", dependencies=[Auth])
+def tags_v1():
+    return {"ok": True, "items": get_service().tags()}
+
+
+# ---------------- v1: 修改 ----------------
+
+
+@app.patch(f"{V1}/bills/{{bill_id}}", tags=["账单修改"], summary="修改单笔账单（只传要改的字段）", dependencies=[Auth])
+def patch_bill(
+    bill_id: str,
+    body: BillPatch,
+    dry_run: bool = Query(False, description="true 只返回改完会变成什么，不提交上游"),
+):
+    patch = body.model_dump(exclude_unset=True, exclude_none=True)
+    if not patch:
+        raise HTTPException(status_code=400, detail="没有提供任何可改字段")
+    return {"ok": True, **get_service().update_bill(bill_id, patch, dry_run=dry_run)}
+
+
+@app.post(f"{V1}/bills/batch", tags=["账单修改"], summary="批量修改（同一组字段）", dependencies=[Auth])
+def batch_patch(
+    body: BatchBody,
+    dry_run: bool = Query(False, description="true 只预览不提交"),
+):
+    patch = body.patch.model_dump(exclude_unset=True, exclude_none=True)
+    if not patch:
+        raise HTTPException(status_code=400, detail="没有提供任何可改字段")
+    return {"ok": True, **get_service().batch_update(body.ids, patch, dry_run=dry_run)}
+
+
+@app.post(
+    f"{V1}/bills/{{bill_id}}/undo",
+    tags=["账单修改"],
+    summary="回滚这笔账单的上一次修改",
+    dependencies=[Auth],
+)
+def undo_bill(bill_id: str, dry_run: bool = Query(False, description="true 只预览")):
+    return {"ok": True, **get_service().undo_bill(bill_id, dry_run=dry_run)}
+
+
+@app.get(f"{V1}/audit", tags=["账单修改"], summary="修改审计日志（可回滚依据）", dependencies=[Auth])
+def audit_log(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    bill_id: str | None = Query(None, description="只看某笔账单"),
+):
+    return {"ok": True, **get_service().audit_log(limit=limit, offset=offset, bill_id=bill_id)}
+
+
+# ---------------- v1: 运维 ----------------
+
+
+@app.post(f"{V1}/backup", tags=["运维"], summary="立即备份账单库", dependencies=[Auth])
+def backup_now():
+    return {"ok": True, **get_service().backup_now()}
+
+
+@app.get(f"{V1}/backup", tags=["运维"], summary="备份列表", dependencies=[Auth])
+def backup_list():
+    return {"ok": True, **get_service().backups()}
+
+
+@app.post(f"{V1}/backup/{{name}}/restore", tags=["运维"], summary="从备份恢复（危险，需 confirm=true）", dependencies=[Auth])
+def backup_restore(name: str, confirm: bool = Query(False, description="必须显式传 true")):
+    if not confirm:
+        raise HTTPException(status_code=400, detail="恢复会覆盖当前账单库，请带 confirm=true 再调用")
+    return {"ok": True, **get_service().restore_backup(name)}
+
+
+# ---------------- v1: 导出与透传 ----------------
+
+
+@app.get(f"{V1}/export/csv", tags=["导出"], summary="按筛选条件导出 CSV", dependencies=[Auth])
+def export_csv(
+    q: str | None = Query(None),
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    type: int | None = Query(None),
+    cateid: int | None = Query(None),
+    assetid: int | None = Query(None),
+    tag: str | None = Query(None),
+    limit: int = Query(5000, ge=1, le=50000),
+):
+    svc = get_service()
+    result = svc.list_bills(
+        q=q,
+        since=since,
+        until=until,
+        book_id=book_id,
+        bill_type=type,
+        cateid=cateid,
+        assetid=assetid,
+        tag=tag,
+        limit=limit,
+        offset=0,
+        order="time_desc",
+    )
+    meta = svc.meta()
+    cat_names = meta.get("category_names") or {}
+    asset_names = meta.get("asset_names") or {}
+    book_names = {str(b.get("bookid")): b.get("name") for b in meta.get("books") or []}
+
+    buf = io.StringIO()
+    buf.write("\ufeff")  # 让 Excel 正确识别 UTF-8
+    writer = csv.writer(buf)
+    writer.writerow(["时间", "类型", "金额", "分类", "资产", "备注", "账本", "标签", "账单ID"])
+    for b in result["items"]:
+        extra = b.get("extra") if isinstance(b.get("extra"), dict) else {}
+        tags = extra.get("tags") if isinstance(extra.get("tags"), list) else []
+        writer.writerow(
+            [
+                _fmt_time(b.get("time")),
+                _type_label(b.get("type")),
+                b.get("money"),
+                cat_names.get(str(b.get("cateid")), b.get("cateid")),
+                asset_names.get(str(b.get("assetid")), b.get("assetid")),
+                b.get("remark") or "",
+                book_names.get(str(b.get("bookid")), b.get("bookid")),
+                " ".join(str(t) for t in tags),
+                b.get("id"),
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="qianji-bills.csv"'},
+    )
+
+
+@app.post(f"{V1}/raw/{{ctrl}}/{{act}}", tags=["透传"], summary="调用任意上游接口", dependencies=[Auth])
+def raw_call(ctrl: str, act: str, body: RawBody | None = None):
+    params = (body.params if body else {}) or {}
+    return {"ok": True, "result": get_service().call(ctrl, act, params)}
+
+
+def _fmt_time(ts: Any) -> str:
+    try:
+        return datetime.fromtimestamp(int(float(ts)), CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return str(ts)
+
+
+def _type_label(tcode: Any) -> str:
+    try:
+        return TYPE_LABELS_CN.get(int(float(tcode)), str(tcode))
+    except (TypeError, ValueError):
+        return str(tcode)
+
+
+# ---------------- 兼容旧路径（上一版接口，保留避免破坏已有脚本） ----------------
+
+
+@app.get("/bills", tags=["兼容"], summary="[旧] 账单列表", dependencies=[Auth], deprecated=True)
+def legacy_bills(
+    since: str | None = None,
+    until: str | None = None,
+    book_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    refresh: bool = False,
+    order: str = "time_desc",
+):
+    if order == "desc":
+        order = "time_desc"
+    elif order == "asc":
+        order = "time_asc"
+    result = get_service().list_bills(
+        since=since, until=until, book_id=book_id, limit=limit, offset=offset, refresh=refresh, order=order
+    )
+    return {"ok": True, "count": len(result["items"]), "items": result["items"]}
+
+
+@app.get("/bills/latest", tags=["兼容"], summary="[旧] 最新账单", dependencies=[Auth], deprecated=True)
+def legacy_latest(limit: int = 20, refresh: bool = False):
+    return bills_latest_v1(limit=limit, refresh=refresh)
+
+
+@app.post("/sync", tags=["兼容"], summary="[旧] 同步", dependencies=[Auth], deprecated=True)
+def legacy_sync(full: bool = Query(False)):
+    return {"ok": True, **get_service().sync(full=full)}
+
+
+@app.get("/health", tags=["兼容"], summary="[旧] 健康检查", dependencies=[Auth], deprecated=True)
+def legacy_health():
+    return health()
+
+
+@app.get("/summary", tags=["兼容"], summary="[旧] 月度汇总", dependencies=[Auth], deprecated=True)
+def legacy_summary(month: str | None = None, refresh: bool = False):
+    return {"ok": True, **get_service().stats_monthly(month=month, refresh=refresh)}
+
+
+@app.get("/books", tags=["兼容"], summary="[旧] 账本", dependencies=[Auth], deprecated=True)
+def legacy_books():
+    return books_v1()
+
+
+@app.get("/assets", tags=["兼容"], summary="[旧] 资产", dependencies=[Auth], deprecated=True)
+def legacy_assets():
+    return assets_v1()
+
+
+@app.get("/categories", tags=["兼容"], summary="[旧] 分类", dependencies=[Auth], deprecated=True)
+def legacy_categories():
+    return categories_v1()
+
+
+@app.post("/api/{ctrl}/{act}", include_in_schema=False, dependencies=[Auth])
+def legacy_raw(ctrl: str, act: str, body: RawBody | None = None):
+    params = (body.params if body else {}) or {}
+    return {"ok": True, "result": get_service().call(ctrl, act, params)}
+
+
+def main() -> None:
+    import uvicorn
+
+    log_dir = Path(DB_PATH).parent / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(log_dir / "app.log", encoding="utf-8"),
+        ],
+    )
+    host = os.environ.get("QIANJI_HOST", "127.0.0.1")
+    port = int(os.environ.get("QIANJI_PORT", "50011"))
+    uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()
+

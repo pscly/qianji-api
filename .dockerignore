@@ -1,0 +1,36 @@
+# 依赖与虚拟环境
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+
+# 运行数据：含凭据与个人账单，绝不进镜像上下文
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.secret
+
+# 升级/备份临时目录、大二进制
+.upgrade/
+*.zip
+*.so
+*.dll
+
+# 测试产物
+tests/shots/
+tests/health_check.py
+coverage.xml
+.coverage
+
+# 版本控制与文档（不需要进镜像）
+.git/
+.gitignore
+.github/
+README.md
+LICENSE

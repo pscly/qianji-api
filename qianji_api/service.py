@@ -1,0 +1,875 @@
+"""服务层：把 client + store 组装成「永远拿到最新账单」的入口。
+
+职责：
+- 首次用账号密码登录，并把 devid / utoken / pwd_hash 持久化。
+- 每次取数前保证会话有效：ttl 内直接用缓存，过期先增量同步。
+- token 失效(ec=8888) 自动 refresh，再失败就用 pwd_hash 重新登录。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from .analytics import (
+    TYPE_LABELS_CN,
+    daily_series,
+    group_by_asset,
+    group_by_category,
+    group_by_tag,
+    monthly_series,
+    summarize,
+    weekday_profile,
+)
+from .client import AuthError, QianjiClient, QianjiError
+from .sign import hash_password
+from .store import Store
+from .sync import ensure_fresh, sync_bills
+
+logger = logging.getLogger(__name__)
+
+CN_TZ = timezone(timedelta(hours=8))
+
+# 元数据缓存结构版本：加字段时递增，旧缓存自动失效
+META_SCHEMA = 3
+
+BILL_TYPE_NAMES = {
+    0: "expense",
+    1: "income",
+    2: "transfer",
+    3: "not_counted",
+    4: "loan_collection",
+    6: "debt_principal",
+    7: "loan_principal",
+    9: "debt_repayment",
+    10: "debt_interest",
+    11: "loan_interest",
+}
+
+
+class QianjiService:
+    def __init__(
+        self,
+        db_path: str = "qianji.db",
+        *,
+        email: str | None = None,
+        password: str | None = None,
+        cache_ttl: int = 300,
+        base_url: str | None = None,
+        backup_dir: str | None = None,
+    ):
+        self.store = Store(db_path)
+        self.email = email
+        self.password = password
+        self.cache_ttl = cache_ttl
+        self.base_url = base_url
+        self.backup_dir = backup_dir or str(Path(db_path).parent / "backups")
+        self._client: QianjiClient | None = None
+        # 服务是多线程的：同步/元数据都要串行化，避免重复拉取与写冲突
+        self._meta_lock = threading.Lock()
+        self._sync_lock = threading.Lock()
+
+    # ---------- 客户端与凭据 ----------
+
+    @property
+    def client(self) -> QianjiClient:
+        cred = self.store.get_credential()
+        devid = (cred or {}).get("devid") or str(uuid.uuid4())
+        devname = (cred or {}).get("devname") or "qianji-api"
+        if self._client is None or self._client.devid != devid or self._client.devname != devname:
+            kwargs: dict[str, Any] = {"devid": devid, "devname": devname}
+            if self.base_url:
+                kwargs["base_url"] = self.base_url
+            self._client = QianjiClient(**kwargs)
+        return self._client
+
+    def login(self, email: str | None = None, password: str | None = None) -> dict[str, Any]:
+        cred = self.store.get_credential() or {}
+        # 凭据来源优先级：显式入参 > 环境变量/构造参数 > 库里已存
+        email = email or self.email or cred.get("email")
+        password = password or self.password
+        if not email:
+            raise ValueError("缺少钱迹登录邮箱")
+        if password:
+            pwd_hash = hash_password(password)
+        elif cred.get("pwd_hash") and cred.get("email") == email:
+            pwd_hash = cred["pwd_hash"]
+        else:
+            raise ValueError("缺少钱迹登录密码")
+
+        data = self.client.login(email, pwd_hash)
+        token = data.get("token")
+        user = data.get("user") or {}
+        if not token or not user.get("id"):
+            raise QianjiError(-1, f"登录响应缺少 token/user: {data}")
+
+        self.store.save_credential(
+            email=email,
+            pwd_hash=pwd_hash,
+            uid=str(user["id"]),
+            user_name=str(user.get("name") or ""),
+            utoken=token,
+            books=data.get("books") or [],
+            login_at=time.time(),
+        )
+        logger.info("钱迹登录成功: %s (uid=%s)", email, user.get("id"))
+        return {"uid": str(user["id"]), "user_name": user.get("name"), "books": data.get("books") or []}
+
+    def logout(self) -> None:
+        self.store.save_credential(utoken="")
+
+    # ---------- 会话 ----------
+
+    def _credential_or_login(self) -> dict[str, Any]:
+        cred = self.store.get_credential()
+        if cred and cred.get("utoken") and cred.get("uid"):
+            return cred
+        self.login()
+        cred = self.store.get_credential()
+        if not cred or not cred.get("utoken"):
+            raise AuthError(-1, "登录后仍未取得 token")
+        return cred
+
+    def _recover(self) -> dict[str, Any]:
+        cred = self.store.get_credential() or {}
+        if cred.get("utoken") and cred.get("uid"):
+            new_token = self.client.refresh_token(utoken=cred["utoken"], uid=cred["uid"])
+            if new_token:
+                self.store.set_token(new_token)
+                logger.info("token 已刷新")
+                return self.store.get_credential() or {}
+        self.login()
+        return self.store.get_credential() or {}
+
+    def call(self, ctrl: str, act: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """带自动续期的通用上游调用。"""
+        cred = self._credential_or_login()
+        try:
+            return self.client.request_raw(ctrl, act, params, utoken=cred["utoken"], uid=cred["uid"])
+        except AuthError:
+            cred = self._recover()
+            return self.client.request_raw(ctrl, act, params, utoken=cred["utoken"], uid=cred["uid"])
+
+    def sync(self, full: bool = False) -> dict[str, Any]:
+        cred = self._credential_or_login()
+        try:
+            return sync_bills(self.client, self.store, utoken=cred["utoken"], uid=cred["uid"], full=full)
+        except AuthError:
+            cred = self._recover()
+            return sync_bills(self.client, self.store, utoken=cred["utoken"], uid=cred["uid"], full=full)
+
+    def has_online_credential(self) -> bool:
+        """有可用在线凭据（现存 token，或能凭 pwd_hash / 环境变量密码登录）。"""
+        cred = self.store.get_credential() or {}
+        if cred.get("utoken") and cred.get("uid"):
+            return True
+        if cred.get("pwd_hash") and cred.get("email"):
+            return True
+        return bool(self.email and self.password)
+
+    def refresh_if_stale(self, force: bool = False) -> dict[str, Any] | None:
+        # 离线模式：没有任何在线凭据时，只用本地缓存（比如从客户端库导入的历史数据）
+        if not self.has_online_credential():
+            return None
+        with self._sync_lock:
+            cred = self._credential_or_login()
+            try:
+                return ensure_fresh(
+                    self.client,
+                    self.store,
+                    utoken=cred["utoken"],
+                    uid=cred["uid"],
+                    ttl=self.cache_ttl,
+                    force=force,
+                )
+            except AuthError:
+                cred = self._recover()
+                return ensure_fresh(
+                    self.client,
+                    self.store,
+                    utoken=cred["utoken"],
+                    uid=cred["uid"],
+                    ttl=self.cache_ttl,
+                    force=True,
+                )
+
+    # ---------- 查询 ----------
+
+    def _sync_then_query(self, refresh: bool, **query: Any) -> list[dict[str, Any]]:
+        self.refresh_if_stale(force=refresh)
+        return self.store.query_bills(**query)
+
+    def bills(
+        self,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        book_id: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        refresh: bool = False,
+        order: str = "desc",
+    ) -> list[dict[str, Any]]:
+        return self._sync_then_query(
+            refresh,
+            since=_parse_ts(since),
+            until=_parse_ts(until),
+            book_id=book_id,
+            limit=limit,
+            offset=offset,
+            order=order,
+        )
+
+    def latest(self, limit: int = 20, refresh: bool = False) -> list[dict[str, Any]]:
+        return self._sync_then_query(refresh, limit=limit)
+
+    def summary(self, month: str | None = None, refresh: bool = False) -> dict[str, Any]:
+        if month:
+            start = datetime.strptime(month, "%Y-%m").replace(tzinfo=CN_TZ)
+            end = (start.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(seconds=1)
+            since, until = int(start.timestamp()), int(end.timestamp())
+        else:
+            now = datetime.now(CN_TZ)
+            start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            since, until = int(start.timestamp()), int(now.timestamp())
+
+        rows = self._sync_then_query(refresh, since=since, until=until, limit=100000)
+        expense = income = 0.0
+        by_type: dict[str, float] = {}
+        for b in rows:
+            money = _as_float(b.get("money"))
+            tcode = _as_int(b.get("type"))
+            name = BILL_TYPE_NAMES.get(tcode, f"type_{tcode}")
+            by_type[name] = by_type.get(name, 0.0) + money
+            if tcode == 0:
+                expense += money
+            elif tcode == 1:
+                income += money
+        return {
+            "month": month or start.strftime("%Y-%m"),
+            "since": since,
+            "until": until,
+            "count": len(rows),
+            "expense": round(expense, 2),
+            "income": round(income, 2),
+            "net": round(income - expense, 2),
+            "by_type": {k: round(v, 2) for k, v in by_type.items()},
+        }
+
+    def bill(self, bill_id: str) -> dict[str, Any] | None:
+        for b in self.store.query_bills(limit=1, offset=0):
+            if str(b.get("id")) == str(bill_id):
+                return b
+        rows = self.store.conn.execute("SELECT raw FROM bill WHERE id = ?", (str(bill_id),)).fetchone()
+        import json
+
+        return json.loads(rows["raw"]) if rows else None
+
+    def assets(self) -> list[dict[str, Any]]:
+        # 上游 asset/list 必须带 status；返回体在 data.list
+        data = self.call("asset", "list", {"status": 0}).get("data") or {}
+        return data.get("list") or data.get("assets") or []
+
+    def books(self) -> list[dict[str, Any]]:
+        cred = self.store.get_credential() or {}
+        if cred.get("books"):
+            return cred["books"]
+        data = self.call("book", "list").get("data") or {}
+        return data.get("books") or data.get("list") or []
+
+    def categories(self, book_id: int | str | None = None) -> list[dict[str, Any]]:
+        # 分类按账本隔离：不传 bookid 只返回默认账本的分类
+        params: dict[str, Any] = {}
+        if book_id is not None:
+            params["bookid"] = str(book_id)
+        data = self.call("category", "list", params).get("data") or {}
+        return data.get("list") or data.get("categories") or data.get("cates") or []
+
+    # ---------- 元数据 ----------
+
+    def meta(self, refresh: bool = False) -> dict[str, Any]:
+        """账本 / 资产 / 分类 / 类型枚举，带 10 分钟本地缓存。
+
+        分类必须按账本逐个拉取再合并：不传 bookid 时上游只返回默认账本的分类，
+        自定义账本（如「小共享账户」）的分类 ID 完全不同。
+        """
+        cached = self.store.kv_get("meta_cache")
+        cached_at = float(self.store.kv_get("meta_cache_at") or 0)
+        if cached and not refresh and (time.time() - cached_at) < 600:
+            try:
+                data = json.loads(cached)
+                # 结构升级后旧缓存自动失效，避免缺字段
+                if data.get("schema") == META_SCHEMA:
+                    return data
+            except json.JSONDecodeError:
+                pass
+
+        with self._meta_lock:
+            # 双重检查：并发请求只让第一个真正去拉
+            cached = self.store.kv_get("meta_cache")
+            cached_at = float(self.store.kv_get("meta_cache_at") or 0)
+            if cached and not refresh and (time.time() - cached_at) < 600:
+                try:
+                    data = json.loads(cached)
+                    if data.get("schema") == META_SCHEMA:
+                        return data
+                except json.JSONDecodeError:
+                    pass
+            return self._build_meta()
+
+    def _build_meta(self) -> dict[str, Any]:
+        books = self.books()
+        assets = self.assets()
+
+        categories: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        book_ids: list[Any] = [b.get("bookid") for b in books if b.get("bookid") is not None] or [-1]
+        for bid in book_ids:
+            try:
+                for cate in self.categories(bid):
+                    key = str(cate.get("id"))
+                    if key not in seen:
+                        seen.add(key)
+                        categories.append(cate)
+            except QianjiError as exc:
+                logger.warning("拉取账本 %s 的分类失败: %s", bid, exc)
+
+        data = {
+            "schema": META_SCHEMA,
+            "books": books,
+            "assets": assets,
+            "categories": categories,
+            "types": [{"code": code, "name": name} for code, name in TYPE_LABELS_CN.items()],
+            "category_names": {str(c.get("id")): c.get("name") for c in categories},
+            "asset_names": {str(a.get("id")): a.get("name") for a in assets},
+            "base_currency": "CNY",
+            # 账单图片：images 里存的是 key，URL 规则未从上游文档确认，
+            # 这里给 host + 模板，前端按模板拼，改规则不用改代码。
+            "bill_image_host": "http://billimg.qianjiapp.com/",
+            "bill_image_template": "{host}{key}",
+            "cached_total": self.store.count_bills(),
+        }
+        self.store.kv_set("meta_cache", json.dumps(data, ensure_ascii=False))
+        self.store.kv_set("meta_cache_at", str(time.time()))
+        return data
+
+    def tags(self) -> list[dict[str, Any]]:
+        counter: dict[str, int] = {}
+        for b in self.store.all_filtered():
+            extra = b.get("extra")
+            if isinstance(extra, dict) and isinstance(extra.get("tags"), list):
+                for tag in extra["tags"]:
+                    key = str(tag)
+                    counter[key] = counter.get(key, 0) + 1
+        return [{"tag": k, "count": v} for k, v in sorted(counter.items(), key=lambda kv: -kv[1])]
+
+    # ---------- 明细查询 ----------
+
+    def list_bills(self, **filters: Any) -> dict[str, Any]:
+        """统一筛选入口，返回 items + total + 分页信息。"""
+        refresh = bool(filters.pop("refresh", False))
+        limit = int(filters.pop("limit", 50))
+        offset = int(filters.pop("offset", 0))
+        order = str(filters.pop("order", "time_desc") or "time_desc")
+        limit = max(1, min(limit, 1000))
+        offset = max(0, offset)
+
+        for key in ("since", "until"):
+            if filters.get(key) is not None:
+                filters[key] = _parse_ts(filters[key], end_of_day=(key == "until"))
+
+        self.refresh_if_stale(force=refresh)
+
+        items = self.store.query_bills(**filters, limit=limit, offset=offset, order=order)
+        total = self.store.count_filtered(**filters)
+        return {
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(items) < total,
+        }
+
+    def _range_rows(self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False):
+        self.refresh_if_stale(force=refresh)
+        return self.store.all_filtered(
+            since=_parse_ts(since) if since is not None else None,
+            until=_parse_ts(until, end_of_day=True) if until is not None else None,
+            book_id=book_id,
+        )
+
+    # ---------- 统计 ----------
+
+    def stats_overview(self, refresh: bool = False) -> dict[str, Any]:
+        now = datetime.now(CN_TZ)
+        month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        year_start = int(now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        rows = self._range_rows(None, None, refresh=refresh)
+        month_rows = [b for b in rows if _as_int(b.get("time") or b.get("createtime")) >= month_start]
+        year_rows = [b for b in rows if _as_int(b.get("time") or b.get("createtime")) >= year_start]
+
+        asset_total = 0.0
+        try:
+            # 走 meta 缓存（10 分钟），避免每次 overview 都打上游资产接口
+            for a in self.meta().get("assets") or []:
+                asset_total += _as_float(a.get("money"))
+        except QianjiError:
+            asset_total = 0.0
+
+        return {
+            "month": now.strftime("%Y-%m"),
+            "all_time": summarize(rows),
+            "this_month": summarize(month_rows),
+            "this_year": summarize(year_rows),
+            "assets_total": round(asset_total, 2),
+            "cached_bills": len(rows),
+            "last_sync_at": self.store.latest_synced_at(),
+        }
+
+    def stats_monthly(self, month: str | None = None, refresh: bool = False) -> dict[str, Any]:
+        if month:
+            start = datetime.strptime(month, "%Y-%m").replace(tzinfo=CN_TZ)
+        else:
+            start = datetime.now(CN_TZ).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        end = (start.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(seconds=1)
+        rows = self._range_rows(int(start.timestamp()), int(end.timestamp()), refresh=refresh)
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        result = summarize(rows)
+        result.update(
+            {
+                "month": start.strftime("%Y-%m"),
+                "since": int(start.timestamp()),
+                "until": int(end.timestamp()),
+                "by_category": group_by_category(rows, names),
+                "daily": daily_series(rows),
+            }
+        )
+        return result
+
+    def stats_by_category(
+        self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False
+    ) -> dict[str, Any]:
+        rows = self._range_rows(since, until, book_id, refresh)
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        items = group_by_category(rows, names)
+        return {"total": round(sum(i["amount"] for i in items), 2), "items": items}
+
+    def stats_by_asset(
+        self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False
+    ) -> dict[str, Any]:
+        rows = self._range_rows(since, until, book_id, refresh)
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("asset_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        return {"items": group_by_asset(rows, names)}
+
+    def stats_by_tag(
+        self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False
+    ) -> dict[str, Any]:
+        rows = self._range_rows(since, until, book_id, refresh)
+        return {"items": group_by_tag(rows)}
+
+    def stats_daily(
+        self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False
+    ) -> dict[str, Any]:
+        rows = self._range_rows(since, until, book_id, refresh)
+        return {"items": daily_series(rows)}
+
+    def stats_trend(self, months: int = 12, refresh: bool = False) -> dict[str, Any]:
+        rows = self._range_rows(None, None, refresh=refresh)
+        return {"items": monthly_series(rows, months=months)}
+
+    def stats_weekday(self, refresh: bool = False) -> dict[str, Any]:
+        rows = self._range_rows(None, None, refresh=refresh)
+        return {"items": weekday_profile(rows)}
+
+    def stats_insights(self, refresh: bool = False) -> dict[str, Any]:
+        """记账习惯洞察：连续天数、环比、日均、最大单笔、异常支出。"""
+        now = datetime.now(CN_TZ)
+        rows = self._range_rows(None, None, refresh=refresh)
+        month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        prev_month_day = (now.replace(day=1) - timedelta(days=1)).replace(day=1)
+        prev_start = int(prev_month_day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+        def ts_of(b: dict[str, Any]) -> int:
+            return _as_int(b.get("time") or b.get("createtime"))
+
+        month_expenses = [b for b in rows if _as_int(b.get("type")) == 0 and ts_of(b) >= month_start]
+        prev_expenses = [b for b in rows if _as_int(b.get("type")) == 0 and prev_start <= ts_of(b) < month_start]
+
+        month_total = sum(_as_float(b.get("money")) for b in month_expenses)
+        prev_total = sum(_as_float(b.get("money")) for b in prev_expenses)
+        mom_pct = round((month_total - prev_total) / prev_total * 100, 1) if prev_total else None
+
+        # 连续记账天数：从今天（或昨天）往前数连续有记录的天
+        day_set = {
+            datetime.fromtimestamp(ts_of(b), CN_TZ).date()
+            for b in rows
+            if ts_of(b) > 0
+        }
+        streak = 0
+        cursor = now.date()
+        if cursor not in day_set and (cursor - timedelta(days=1)) in day_set:
+            cursor = cursor - timedelta(days=1)
+        while cursor in day_set:
+            streak += 1
+            cursor -= timedelta(days=1)
+
+        # 最大单笔支出（本月 / 全时段）
+        def biggest(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+            if not items:
+                return None
+            top = max(items, key=lambda b: _as_float(b.get("money")))
+            return {
+                "id": str(top.get("id")),
+                "money": _as_float(top.get("money")),
+                "remark": top.get("remark") or "",
+                "time": ts_of(top),
+                "cateid": top.get("cateid"),
+            }
+
+        # 异常支出：本月单笔超过本月均值 3 倍且大于 100
+        anomalies: list[dict[str, Any]] = []
+        if len(month_expenses) >= 5:
+            avg = month_total / len(month_expenses)
+            for b in month_expenses:
+                if _as_float(b.get("money")) > avg * 3 and _as_float(b.get("money")) > 100:
+                    anomalies.append(
+                        {
+                            "id": str(b.get("id")),
+                            "money": _as_float(b.get("money")),
+                            "remark": b.get("remark") or "",
+                            "time": ts_of(b),
+                            "cateid": b.get("cateid"),
+                            "ratio": round(_as_float(b.get("money")) / avg, 1) if avg else None,
+                        }
+                    )
+            anomalies.sort(key=lambda x: x["money"], reverse=True)
+
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        top_cate = group_by_category(rows, names)[:1]
+
+        days_of_month = now.day
+        return {
+            "month": now.strftime("%Y-%m"),
+            "streak_days": streak,
+            "record_days": len(day_set),
+            "total_bills": len(rows),
+            "month_expense": round(month_total, 2),
+            "prev_month_expense": round(prev_total, 2),
+            "mom_change_pct": mom_pct,
+            "month_daily_avg": round(month_total / days_of_month, 2) if days_of_month else 0.0,
+            "biggest_expense": biggest([b for b in rows if _as_int(b.get("type")) == 0]),
+            "biggest_month_expense": biggest(month_expenses),
+            "anomalies": anomalies[:5],
+            "top_category": top_cate[0] if top_cate else None,
+        }
+
+    # ---------- 修改 ----------
+
+    def update_bill(
+        self, bill_id: str, patch: dict[str, Any], *, dry_run: bool = False, source: str = "api"
+    ) -> dict[str, Any]:
+        """修改单笔账单。
+
+        dry_run=True 只返回「改完会变成什么」，不提交上游、不写缓存、不记审计。
+        """
+        if not patch:
+            raise ValueError("patch 为空，没有要修改的字段")
+        if dry_run:
+            raw = self.store.get_raw(bill_id)
+            if raw is None:
+                self.refresh_if_stale()
+                raw = self.store.get_raw(bill_id)
+            if raw is None:
+                raise LookupError(f"账单 {bill_id} 在本地不存在")
+            projected = apply_bill_patch(raw, patch)
+            projected["updatetime"] = int(time.time())
+            return {
+                "id": str(bill_id),
+                "dry_run": True,
+                "before": raw,
+                "after": projected,
+                "diff": _diff_fields(raw, projected),
+            }
+
+        self.refresh_if_stale()
+        raw = self.store.get_raw(bill_id)
+        if raw is None:
+            self.sync(full=True)
+            raw = self.store.get_raw(bill_id)
+        if raw is None:
+            raise LookupError(f"账单 {bill_id} 在本地与上游都不存在")
+
+        updated = apply_bill_patch(raw, patch)
+        updated["updatetime"] = int(time.time())
+        # 上游约定：只有 status=2（待同步）的变更才会被处理；
+        # 用 status=1 提交会返回 ec=200 但 update_ids 为空、静默忽略。
+        updated["status"] = 2
+
+        v = {"bills": {"changelist": json.dumps([updated], ensure_ascii=False)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+
+        # 上游成功才回写本地缓存（缓存里按已同步 status=1 存）并记审计
+        self.store.upsert_bills([{**updated, "status": 1}])
+        audit_id = self.store.add_audit(bill_id, "update", raw, {**updated, "status": 1}, source)
+        return {
+            "id": str(bill_id),
+            "before": raw,
+            "after": {**updated, "status": 1},
+            "diff": _diff_fields(raw, updated),
+            "audit_id": audit_id,
+            "result": result,
+        }
+
+    def batch_update(
+        self, ids: list[str], patch: dict[str, Any], *, dry_run: bool = False, source: str = "api-batch"
+    ) -> dict[str, Any]:
+        if not ids:
+            raise ValueError("ids 为空")
+        if not patch:
+            raise ValueError("patch 为空，没有要修改的字段")
+        if len(ids) > 200:
+            raise ValueError(f"单次批量修改最多 200 条，收到 {len(ids)} 条")
+
+        self.refresh_if_stale()
+        now = int(time.time())
+        changed: list[dict[str, Any]] = []
+        befores: list[dict[str, Any]] = []
+        missing: list[str] = []
+
+        for bid in ids:
+            raw = self.store.get_raw(bid)
+            if raw is None:
+                missing.append(str(bid))
+                continue
+            updated = apply_bill_patch(raw, patch)
+            updated["updatetime"] = now
+            updated["status"] = 2  # 同上：不带 2 会被上游静默忽略
+            changed.append(updated)
+            befores.append(raw)
+
+        if not changed:
+            raise LookupError(f"没有任何账单体能在本地找到（缺失 {len(missing)} 条）")
+
+        if dry_run:
+            return {
+                "dry_run": True,
+                "matched": len(changed),
+                "missing": missing,
+                "preview": [
+                    {"id": str(c["id"]), "diff": _diff_fields(b, c)} for b, c in zip(befores, changed, strict=False)
+                ],
+            }
+
+        v = {"bills": {"changelist": json.dumps(changed, ensure_ascii=False)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        self.store.upsert_bills([{**b, "status": 1} for b in changed])
+        for before, after in zip(befores, changed, strict=False):
+            self.store.add_audit(str(after["id"]), "update", before, {**after, "status": 1}, source)
+
+        return {"updated": len(changed), "missing": missing, "result": result}
+
+    def undo_bill(self, bill_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """把账单回滚到它最后一次修改之前的状态。"""
+        rec = self.store.latest_audit(bill_id, actions=("update",))
+        if not rec or not rec.get("before"):
+            raise LookupError(f"账单 {bill_id} 没有可回滚的修改记录")
+
+        target = dict(rec["before"])
+        target["updatetime"] = int(time.time())
+        current = self.store.get_raw(bill_id)
+
+        if dry_run:
+            return {"id": str(bill_id), "dry_run": True, "before": current, "after": target,
+                    "diff": _diff_fields(current or {}, target)}
+
+        target["status"] = 2
+        v = {"bills": {"changelist": json.dumps([target], ensure_ascii=False)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        self.store.upsert_bills([{**target, "status": 1}])
+        self.store.add_audit(bill_id, "undo", current, {**target, "status": 1}, "undo")
+        return {"id": str(bill_id), "restored": True, "after": {**target, "status": 1}, "result": result}
+
+    def audit_log(self, limit: int = 50, offset: int = 0, bill_id: str | None = None) -> dict[str, Any]:
+        return {
+            "total": self.store.count_audit(),
+            "items": self.store.list_audit(limit=limit, offset=offset, bill_id=bill_id),
+        }
+
+    def filtered_summary(self, **filters: Any) -> dict[str, Any]:
+        """当前筛选条件下的收支小结（首页顶部实时显示）。"""
+        refresh = bool(filters.pop("refresh", False))
+        for key in ("since", "until"):
+            if filters.get(key) is not None:
+                filters[key] = _parse_ts(filters[key], end_of_day=(key == "until"))
+        self.refresh_if_stale(force=refresh)
+        rows = self.store.all_filtered(**filters)
+        result = summarize(rows)
+        result["count"] = len(rows)
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        top = group_by_category(rows, names)[:5]
+        result["top_categories"] = top
+        return result
+
+    # ---------- 备份 ----------
+
+    def backup_now(self) -> dict[str, Any]:
+        path = self.store.backup(self.backup_dir)
+        self.store.kv_set("last_backup_at", str(time.time()))
+        logger.info("账单库已备份: %s", path)
+        return {"path": path, "at": time.time()}
+
+    def ensure_daily_backup(self, interval_hours: float = 24.0) -> dict[str, Any] | None:
+        last = float(self.store.kv_get("last_backup_at") or 0)
+        if time.time() - last < interval_hours * 3600:
+            return None
+        return self.backup_now()
+
+    def backups(self) -> dict[str, Any]:
+        return {
+            "backup_dir": self.backup_dir,
+            "last_backup_at": float(self.store.kv_get("last_backup_at") or 0) or None,
+            "items": self.store.backups(self.backup_dir),
+        }
+
+    def restore_backup(self, name: str) -> dict[str, Any]:
+        """从备份恢复账单库。恢复前会先给当前库做一份安全副本，避免回滚不可逆。"""
+        safe = Path(name).name
+        if not safe.startswith("qianji-") or not safe.endswith(".db"):
+            raise ValueError("备份名不合法（只接受 backups 目录下的 qianji-*.db）")
+        src_path = Path(self.backup_dir) / safe
+        if not src_path.exists():
+            raise LookupError(f"备份不存在: {safe}")
+
+        safety = self.backup_now()
+        with self._sync_lock:
+            restored_count = self.store.restore_from(src_path)
+        self.store.kv_set("last_restore_at", str(time.time()))
+        self.store.kv_set("meta_cache", "")  # 元数据可能随库变化，强制重拉
+        logger.warning("账单库已从备份恢复: %s（恢复前副本 %s）", safe, safety["path"])
+        return {
+            "restored": safe,
+            "safety_copy": safety["path"],
+            "at": time.time(),
+            "cached_bills": restored_count,
+        }
+
+
+def apply_bill_patch(bill: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """把补丁应用到完整账单字典上，返回新的完整字典（不改原对象）。
+
+    上游 `bill/syncall` 要求提交整条账单，所以这里必须保留未修改的字段
+    （images / descinfo / extra 里的报销信息等），只覆盖显式指定的项。
+    """
+    updated = json.loads(json.dumps(bill, ensure_ascii=False))
+
+    if "money" in patch:
+        updated["money"] = float(patch["money"])
+    if "type" in patch:
+        updated["type"] = int(patch["type"])
+    if "cateid" in patch:
+        updated["cateid"] = int(patch["cateid"])
+    if "assetid" in patch:
+        updated["assetid"] = int(patch["assetid"])
+    if "remark" in patch:
+        updated["remark"] = str(patch["remark"])
+    if "book_id" in patch:
+        updated["bookid"] = int(patch["book_id"])
+    if "bill_time" in patch:
+        updated["time"] = _parse_ts(patch["bill_time"])
+
+    # 转账要维护 fromid/targetid，其它类型统一清掉
+    bill_type = _as_int(updated.get("type"))
+    if bill_type == 2:
+        updated["fromid"] = updated.get("assetid", -1)
+        if "target_asset_id" in patch:
+            updated["targetid"] = int(patch["target_asset_id"])
+    else:
+        updated["fromid"] = -1
+        updated["targetid"] = -1
+
+    if "tags" in patch:
+        extra = updated.get("extra")
+        extra = dict(extra) if isinstance(extra, dict) else {}
+        extra["tags"] = list(patch["tags"] or [])
+        updated["extra"] = extra
+
+    return updated
+
+
+DIFF_KEYS = ("money", "type", "cateid", "assetid", "fromid", "targetid", "remark", "bookid", "time", "extra", "images")
+
+
+def _diff_fields(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """只返回真正变了的字段，方便调用方展示/核对。
+
+    fromid/targetid 在非转账账单上是「未设置」语义，null 与 -1 等价，
+    这种差异不算改动，否则每次预览都会冒出噪音。
+    """
+    out: dict[str, Any] = {}
+    for key in DIFF_KEYS:
+        b, a = before.get(key), after.get(key)
+        if b == a:
+            continue
+        if key in ("fromid", "targetid") and b in (None, -1) and a in (None, -1):
+            continue
+        out[key] = {"before": b, "after": a}
+    return out
+
+
+def _parse_ts(value: Any, *, end_of_day: bool = False) -> int | None:
+    """时间入参解析。
+
+    end_of_day=True 时，纯日期（YYYY-MM-DD）按当天 23:59:59 处理——
+    否则 until=2026-12-04 会把 12-04 当天的账单全部漏掉。
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+
+    import re
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=CN_TZ)
+        if end_of_day:
+            day = day + timedelta(days=1) - timedelta(seconds=1)
+        return int(day.timestamp())
+
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return int(datetime.strptime(text, fmt).replace(tzinfo=CN_TZ).timestamp())
+        except ValueError:
+            continue
+    raise ValueError(f"无法解析时间: {value}")
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
