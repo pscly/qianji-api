@@ -55,10 +55,20 @@ def test_password_is_plain_md5():
 
 
 def test_parse_ts_date_only_as_start():
-    ts = _parse_ts("2026-12-04")
-    from datetime import datetime
+    """纯日期按 Asia/Shanghai（+08:00）当天 00:00 解析，与运行机器时区无关。"""
+    from datetime import datetime, timedelta, timezone
 
-    assert datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") == "2026-12-04 00:00:00"
+    cn = timezone(timedelta(hours=8))
+    ts = _parse_ts("2026-12-04")
+    assert datetime.fromtimestamp(ts, cn).strftime("%Y-%m-%d %H:%M:%S") == "2026-12-04 00:00:00"
+
+
+def test_parse_ts_date_only_end_of_day():
+    from datetime import datetime, timedelta, timezone
+
+    cn = timezone(timedelta(hours=8))
+    ts = _parse_ts("2026-12-04", end_of_day=True)
+    assert datetime.fromtimestamp(ts, cn).strftime("%Y-%m-%d %H:%M:%S") == "2026-12-04 23:59:59"
 
 
 def test_parse_ts_end_of_day_covers_whole_day():
