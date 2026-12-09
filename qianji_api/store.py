@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -86,14 +87,42 @@ class Store:
     def __init__(self, db_path: str | Path):
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=10.0)
-        self.conn.row_factory = sqlite3.Row
-        # 服务是多线程的（FastAPI 同步端点跑在线程池），WAL + 忙等待避免并发写冲突
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
-        self.conn.execute("PRAGMA busy_timeout=8000")
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        self._local = threading.local()
+        self._all_conns: list[sqlite3.Connection] = []
+        self._conn_lock = threading.Lock()
+
+        # 建库/建表只在启动时做一次
+        conn = self.conn
+        conn.executescript(SCHEMA)
+        conn.commit()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, check_same_thread=False, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=15000")
+        with self._conn_lock:
+            self._all_conns.append(conn)
+        return conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """每个线程一个连接。
+
+        FastAPI 的同步端点跑在线程池里，多条线程共用一个 sqlite3 连接会触发
+        `bad parameter or other API misuse`（并发误用），所以按线程隔离。
+        WAL + busy_timeout 负责跨连接读写协调。
+        """
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = self._connect()
+            self._local.conn = c
+        return c
+
+    @conn.setter
+    def conn(self, value: sqlite3.Connection) -> None:
+        self._local.conn = value
 
     # ---------- 凭据 ----------
 
@@ -472,8 +501,32 @@ class Store:
             self.conn.execute("DETACH DATABASE bk")
         return self.count_bills()
 
+    def purge_account_data(self) -> dict[str, int]:
+        """清空与账号绑定的本地缓存。
+
+        登出时必须调用：否则换一个账号登录，会先读到上一个账号的
+        账本/分类/账单缓存，既错又泄露。
+        """
+        counts = {}
+        for table in ("bill", "sync_state", "audit"):
+            row = self.conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()
+            counts[table] = int(row["c"])
+            self.conn.execute(f"DELETE FROM {table}")
+        # 元数据与同步水位相关缓存
+        self.conn.execute("DELETE FROM kv WHERE key IN ('meta_cache', 'meta_cache_at', 'last_backup_at')")
+        self.conn.commit()
+        return counts
+
     def close(self) -> None:
-        self.conn.close()
+        """关闭所有线程创建的连接。"""
+        with self._conn_lock:
+            for c in self._all_conns:
+                try:
+                    c.close()
+                except sqlite3.Error:
+                    pass
+            self._all_conns.clear()
+        self._local = threading.local()
 
 
 def _int(value: Any, default: int = 0) -> int:

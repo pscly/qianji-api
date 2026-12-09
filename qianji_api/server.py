@@ -244,6 +244,11 @@ def login_v1(body: LoginBody):
     return {"ok": True, **get_service().login(body.email, body.password)}
 
 
+@app.post(f"{V1}/auth/logout", tags=["基础"], summary="登出并清空本地凭据", dependencies=[Auth])
+def logout_v1(full: bool = Query(True, description="true 清空全部凭据（回到未登录）；false 只清 token")):
+    return {"ok": True, **get_service().logout(full=full)}
+
+
 # ---------------- v1: 账单查询 ----------------
 
 

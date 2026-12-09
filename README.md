@@ -17,6 +17,7 @@
 
 | 能力 | 说明 |
 |---|---|
+| 网页登录 | 打开网页输入钱迹账号密码即可用，不用改配置文件 |
 | 账单查询 | 多条件筛选（时间/账本/类型/分类/资产/标签/关键词/金额区间）、排序、分页、字段裁剪 |
 | 统计聚合 | 总览、月度、分类、资产、标签、每日、月度趋势、星期分布、记账洞察 |
 | 账单修改 | 单笔 / 批量修改，**支持 dry-run 预览**，改错可**撤销** |
@@ -28,38 +29,52 @@
 
 ## 快速开始
 
-### Docker（推荐）
+### 方式一：Docker Compose（推荐，最稳）
 
 ```bash
 git clone https://github.com/pscly/qianji-api.git
 cd qianji-api
-cp .env.example .env        # 填 QIANJI_EMAIL / QIANJI_PASSWORD 首次登录用
 docker compose up -d --build
 ```
 
-默认监听 `0.0.0.0:50011`。数据落在 `./data/qianji.db`。
+浏览器打开 **http://localhost:50011** ，输入你的**钱迹账号和密码**登录即可。
 
-### 本地运行
+### 方式二：预构建镜像（GHCR）
+
+本仓库的 CI 会把镜像发布到 GitHub 容器仓库，如果你的网络能拉：
 
 ```bash
-python -m venv .venv && .venv/Scripts/activate   # Windows
-pip install -r requirements.txt
-
-export QIANJI_EMAIL=you@example.com
-export QIANJI_PASSWORD=your-password
-python -m qianji_api login      # 登录一次，token 落库
-python -m qianji_api serve      # 起服务
+docker run -d --name qianji-api \
+  -p 50011:50011 \
+  -v qianji-data:/data \
+  --restart unless-stopped \
+  ghcr.io/pscly/qianji-api:latest
 ```
 
-首次登录后服务会自己续期 token，之后不用再给密码。
+### 方式三：本地跑（不用 Docker）
 
-### 访问
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m qianji_api serve
+```
 
-| 入口 | 用途 |
+打开 http://127.0.0.1:50011 登录。
+
+### 登录说明
+
+三种方式都**不需要任何配置文件**：第一次打开网页时会出现登录卡片，填钱迹 App 的邮箱和密码即可。
+
+| 想做的事 | 怎么做 |
 |---|---|
-| `http://localhost:50011/` | 账单台 |
-| `http://localhost:50011/api` | API 文档站 |
-| `http://localhost:50011/docs` | Swagger UI |
+| 首次登录 | 网页上填邮箱 + 密码 |
+| 换账号 | 侧栏左下角点 ⏻ 登出，再登录另一个账号 |
+| 不想在网页登录 | 配 `QIANJI_EMAIL` / `QIANJI_PASSWORD` 环境变量，开机即用 |
+| 给服务加访问口令 | 配 `QIANJI_API_KEY`，网页会先要求输入它 |
+
+登录状态与账单数据都保存在数据卷里，容器重启不用重新登录。
+
+> 登出会**清空本地的账单缓存与审计记录**，避免换账号后看到上一个账号的数据。
 
 ## 协议要点（逆向结论）
 
@@ -120,6 +135,7 @@ GET    /api/v1/health              健康检查与登录态
 GET    /api/v1/meta                账本/资产/分类/类型 + 名称映射
 POST   /api/v1/sync                同步（?full=true 全量）
 POST   /api/v1/auth/login          账号密码换 token
+POST   /api/v1/auth/logout         登出并清空本地凭据
 
 GET    /api/v1/bills               主查询（多条件+排序+分页+fields 裁剪）
 GET    /api/v1/bills/latest        最新账单
@@ -160,6 +176,8 @@ POST   /api/v1/backup/{name}/restore?confirm=true   从备份恢复
 
 ## 页面
 
+**登录门**：未登录时整页显示登录卡片，填邮箱密码即进入；服务端设了 `QIANJI_API_KEY` 时先要求输入密钥。登录后侧栏左下角显示当前账号，点 ⏻ 可登出（会二次确认）。
+
 **账单台** 左侧三页导航：
 
 - **账单**：统计卡 + 6 月趋势 + 6 列筛选 + 筛选小结 + 表格 + 批量操作 + 详情抽屉 + 编辑预览
@@ -179,13 +197,22 @@ POST   /api/v1/backup/{name}/restore?confirm=true   从备份恢复
 ## 测试
 
 ```bash
-# 离线单测（不联网）
-python -m pytest tests/test_core.py tests/test_extended.py -q     # 42 项
+pip install pytest
+
+# 离线单测（不联网、不碰真实账号）
+python -m pytest tests/test_core.py tests/test_extended.py tests/test_version.py -q   # 46 项
+
+# 登录流程端到端：假上游 + 空库 + 浏览器，全程不接触真实账号
+python tests/test_login_flow.py
 
 # 前端交互断言（需要服务在跑，用系统 Chrome 无头）
 npm i playwright-core
-node tests/ui_check.js                                            # 67 项
+node tests/ui_check.js      # 主界面 67 项
+node tests/ui_auth.js       # 登录门 16 项（需配合 mock_upstream.py）
 ```
+
+`tests/mock_upstream.py` 是一个假钱迹服务器，只实现登录与拉取必需的端点，
+用来验证登录流程而不动真实账号。测试账号固定为 `test@example.com` / `password`。
 
 ## 目录结构
 

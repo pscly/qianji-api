@@ -341,6 +341,60 @@
   #progress{position:fixed; top:0; left:0; height:2px; width:0; background:var(--accent-grad); z-index:200; transition:width .2s, opacity .3s; opacity:0}
   #progress.on{opacity:1}
 
+  /* ============ 登录 / 首次设置 ============ */
+  #authGate{
+    position:fixed; inset:0; z-index:150; display:none; align-items:center; justify-content:center;
+    padding:20px; background:var(--bg);
+  }
+  #authGate.show{display:flex}
+  #authGate::before{
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:
+      radial-gradient(680px 380px at 18% 6%, color-mix(in srgb,var(--brand) 16%,transparent), transparent 68%),
+      radial-gradient(560px 340px at 84% 92%, color-mix(in srgb,var(--transfer) 15%,transparent), transparent 66%);
+  }
+  .authcard{
+    position:relative; width:min(430px,100%); background:var(--bg-elev); border:1px solid var(--line);
+    border-radius:var(--r-xl); padding:30px 30px 26px; box-shadow:var(--shadow-lg);
+    animation:pop .26s cubic-bezier(.2,.9,.3,1.06);
+  }
+  .authcard .mark{
+    width:46px; height:46px; border-radius:13px; background:var(--accent-grad);
+    display:grid; place-items:center; color:#fff; font-weight:700; font-size:20px;
+    box-shadow:0 10px 24px -8px rgba(76,110,245,.75); margin-bottom:16px;
+  }
+  .authcard h2{margin:0 0 6px; font-size:21px; font-weight:700; letter-spacing:-.4px}
+  .authcard .sub{color:var(--muted); font-size:13px; margin:0 0 22px; line-height:1.6}
+  .authcard .field{margin-bottom:13px}
+  .authcard .field label{font-size:12px; font-weight:600; color:var(--text-2)}
+  .authcard input{width:100%; padding:10px 12px; font-size:14px}
+  .authcard .btn.primary{width:100%; justify-content:center; padding:11px; font-size:14px; margin-top:6px}
+  .authcard .err{
+    display:none; background:var(--expense-soft); color:var(--expense); border:1px solid color-mix(in srgb,var(--expense) 35%,transparent);
+    border-radius:9px; padding:9px 12px; font-size:12.5px; margin-bottom:13px; line-height:1.55;
+  }
+  .authcard .err.show{display:block}
+  .authcard .note{font-size:11.5px; color:var(--muted); margin-top:16px; line-height:1.65; border-top:1px solid var(--line-2); padding-top:14px}
+  .authcard .note code{font-size:11px}
+  .authcard .toggle{font-size:12.5px; color:var(--brand); cursor:pointer; background:none; border:none; padding:0; margin-top:10px}
+  .authcard .toggle:hover{text-decoration:underline}
+
+  /* 侧栏账号区 */
+  .acct{
+    display:flex; align-items:center; gap:9px; padding:9px 10px; border-radius:10px; margin:0 0 8px;
+    border:1px solid var(--line); background:var(--panel-2); cursor:pointer; transition:.14s;
+  }
+  .acct:hover{border-color:var(--brand-2)}
+  .acct .av{
+    width:26px; height:26px; border-radius:8px; background:var(--brand-soft); color:var(--brand);
+    display:grid; place-items:center; font-size:12px; font-weight:700; flex:0 0 auto;
+  }
+  .acct .who{min-width:0; flex:1}
+  .acct .who .n{font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .acct .who .s{font-size:10.5px; color:var(--muted)}
+  .acct .out{background:none; border:none; color:var(--muted); font-size:15px; cursor:pointer; padding:2px 4px; border-radius:5px}
+  .acct .out:hover{background:var(--expense-soft); color:var(--expense)}
+
   /* ============ 响应式 ============ */
   @media (max-width:1180px){ .filters{grid-template-columns:repeat(4,minmax(0,1fr))} .cards{grid-template-columns:repeat(3,minmax(0,1fr))} }
   @media (max-width:980px){
@@ -406,6 +460,14 @@
       <a class="navitem" href="/openapi.json"><span class="ico">◧</span>openapi.json</a>
     </nav>
     <div class="foot">
+      <div class="acct" id="acctBox" style="display:none">
+        <div class="av" id="acctAv">·</div>
+        <div class="who">
+          <div class="n" id="acctName">未登录</div>
+          <div class="s" id="acctSub">点击登录</div>
+        </div>
+        <button class="out" id="btnLogout" title="登出">⏻</button>
+      </div>
       <div>缓存 <b id="footCached">—</b> 条</div>
       <div>最近同步 <b id="footSync">—</b></div>
     </div>
@@ -605,6 +667,42 @@
 <div id="modal-root"><div class="mask" id="mask"></div><div class="dialog" id="dialog"></div></div>
 <div id="toast"></div>
 
+<!-- 登录 / 首次设置 -->
+<div id="authGate">
+  <div class="authcard">
+    <div class="mark">钱</div>
+    <h2 id="authTitle">登录钱迹账号</h2>
+    <p class="sub" id="authSub">输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。</p>
+    <div class="err" id="authErr"></div>
+
+    <div id="keyStep" style="display:none">
+      <div class="field">
+        <label for="authKey">访问密钥</label>
+        <input id="authKey" type="password" placeholder="部署时设置的 QIANJI_API_KEY" autocomplete="off">
+      </div>
+    </div>
+
+    <div id="loginStep">
+      <div class="field">
+        <label for="authEmail">钱迹账号（邮箱）</label>
+        <input id="authEmail" type="email" placeholder="you@example.com" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="authPassword">密码</label>
+        <input id="authPassword" type="password" placeholder="钱迹 App 的登录密码" autocomplete="current-password">
+      </div>
+    </div>
+
+    <button class="btn primary" id="authSubmit">登录</button>
+    <button class="toggle" id="authSwitch" style="display:none"></button>
+
+    <div class="note">
+      登录状态会保存在容器内的 <code>data/qianji.db</code>，重启不用重新登录。<br>
+      没有账号？请先在钱迹 App 里注册。
+    </div>
+  </div>
+</div>
+
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -665,16 +763,113 @@ function toast(msg, kind){
 async function api(path, opts){
   progStart();
   try {
-    const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+    const headers = { "Content-Type": "application/json" };
+    const key = localStorage.getItem("qj-apikey");
+    if (key) headers["X-API-Key"] = key;
+    const res = await fetch(path, Object.assign({ headers }, opts || {}));
     let body = null;
     try { body = await res.json(); } catch (e) { body = null; }
     if (!res.ok){
       const msg = (body && (body.error || body.em || body.detail)) || `HTTP ${res.status}`;
-      throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      err.status = res.status;
+      throw err;
     }
     return body;
   } finally { progEnd(); }
 }
+
+/* ---------- 登录门 ---------- */
+function showAuth(opts){
+  const { needKey, needLogin, err } = opts || {};
+  $("authGate").classList.add("show");
+  const box = $("authErr");
+  box.classList.toggle("show", Boolean(err));
+  box.textContent = err || "";
+
+  $("keyStep").style.display = needKey ? "block" : "none";
+  $("loginStep").style.display = needLogin && !needKey ? "block" : "none";
+
+  if (needKey){
+    $("authTitle").textContent = "需要访问密钥";
+    $("authSub").textContent = "这个服务设置了 QIANJI_API_KEY，请先输入部署时的密钥。";
+    $("authSubmit").textContent = "继续";
+    $("authSwitch").style.display = "none";
+    setTimeout(() => $("authKey").focus(), 60);
+  } else if (needLogin){
+    $("authTitle").textContent = "登录钱迹账号";
+    $("authSub").textContent = "输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。";
+    $("authSubmit").textContent = "登录";
+    $("authSwitch").style.display = "none";
+    setTimeout(() => $("authEmail").focus(), 60);
+  }
+}
+function hideAuth(){ $("authGate").classList.remove("show"); }
+
+async function doAuth(){
+  const errBox = $("authErr");
+  errBox.classList.remove("show");
+  const needKey = $("keyStep").style.display !== "none";
+
+  if (needKey){
+    const key = $("authKey").value.trim();
+    if (!key){ errBox.textContent = "请输入访问密钥"; errBox.classList.add("show"); return; }
+    localStorage.setItem("qj-apikey", key);
+    $("authSubmit").disabled = true;
+    try {
+      const h = await api("/api/v1/health");
+      if (h.logged_in){ hideAuth(); await startApp(); }
+      else showAuth({ needLogin: true });
+    } catch (e) {
+      localStorage.removeItem("qj-apikey");
+      showAuth({ needKey: true, err: "密钥不正确：" + e.message });
+    } finally { $("authSubmit").disabled = false; }
+    return;
+  }
+
+  const email = $("authEmail").value.trim();
+  const password = $("authPassword").value;
+  if (!email || !password){
+    errBox.textContent = "邮箱和密码都要填";
+    errBox.classList.add("show");
+    return;
+  }
+  $("authSubmit").disabled = true;
+  $("authSubmit").textContent = "登录中…";
+  try {
+    await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+    $("authPassword").value = "";
+    hideAuth();
+    updateAccount({ logged_in: true, email });
+    toast("登录成功，正在同步账单…", "ok");
+    await startApp();
+    // 登录后自动拉一次最新数据
+    try { await api("/api/v1/sync", { method: "POST" }); } catch (e) { /* 同步失败不影响浏览 */ }
+    await refreshAll();
+  } catch (e) {
+    errBox.textContent = "登录失败：" + e.message;
+    errBox.classList.add("show");
+  } finally {
+    $("authSubmit").disabled = false;
+    $("authSubmit").textContent = "登录";
+  }
+}
+
+$("authSubmit").onclick = doAuth;
+$("authEmail").addEventListener("keydown", (e) => { if (e.key === "Enter") $("authPassword").focus(); });
+$("authPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
+$("authKey").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
+
+async function doLogout(){
+  const ok = await confirmDialog("退出登录？", "会清空本服务保存的钱迹凭据，下次需要重新输入账号密码。", "退出登录", true);
+  if (!ok) return;
+  try {
+    await api("/api/v1/auth/logout", { method: "POST" });
+    toast("已退出登录", "ok");
+    location.reload();
+  } catch (e) { toast("退出失败：" + e.message, "err"); }
+}
+$("btnLogout").onclick = (ev) => { ev.stopPropagation(); doLogout(); };
 
 /* ---------- 主题 ---------- */
 function applyTheme(mode){
@@ -1163,12 +1358,17 @@ $("auditPrev").onclick = () => loadAudit(Math.max(0, state.auditOffset - 30));
 $("auditNext").onclick = () => loadAudit(state.auditOffset + 30);
 
 /* ---------- 启动 ---------- */
-async function boot(){
-  if (window.innerWidth < 720){ state.limit = 20; const ps = $("pageSize"); if (ps) ps.value = "20"; }
-  try { applyMeta(await api("/api/v1/meta")); }
-  catch (e) { toast("元数据加载失败：" + e.message, "err"); }
-  await loadTags();
-  quickRange("month");
+function updateAccount(health){
+  const box = $("acctBox");
+  if (!box) return;
+  box.style.display = "flex";
+  const email = (health && health.email) || "";
+  $("acctName").textContent = email || "未登录";
+  $("acctSub").textContent = health && health.logged_in ? "已登录 · 点击右上角可退出" : "点击登录";
+  $("acctAv").textContent = (email ? email[0].toUpperCase() : "·");
+}
+
+async function refreshAll(){
   await Promise.all([
     loadOverview(),
     loadTrend(),
@@ -1176,6 +1376,41 @@ async function boot(){
     loadAudit(0).catch(() => {}),
   ]);
 }
+
+async function startApp(){
+  if (window.innerWidth < 720){ state.limit = 20; const ps = $("pageSize"); if (ps) ps.value = "20"; }
+  try { applyMeta(await api("/api/v1/meta")); }
+  catch (e) { toast("元数据加载失败：" + e.message, "err"); }
+  await loadTags();
+  quickRange("month");
+  await refreshAll();
+}
+
+async function boot(){
+  // 1) 先看服务状态：需要密钥 / 需要登录 / 已就绪
+  let health = null;
+  try {
+    health = await api("/api/v1/health");
+  } catch (e) {
+    if (e.status === 401){
+      showAuth({ needKey: true });
+      return;
+    }
+    showAuth({ needLogin: true, err: "无法连接服务：" + e.message });
+    return;
+  }
+  updateAccount(health);
+
+  if (!health.logged_in){
+    showAuth({ needLogin: true });
+    return;
+  }
+
+  hideAuth();
+  await startApp();
+}
+
+boot();
 
 /* ---------- 编辑 ---------- */
 function openEdit(bill){
@@ -1409,8 +1644,6 @@ $("btnSync").onclick = async () => {
   } catch (e) { toast("同步失败：" + e.message, "err"); }
   finally { $("btnSync").disabled = false; $("btnSync").textContent = "同步最新"; }
 };
-
-boot();
 </script>
 </body>
 </html>

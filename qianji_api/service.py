@@ -119,10 +119,40 @@ class QianjiService:
             login_at=time.time(),
         )
         logger.info("钱迹登录成功: %s (uid=%s)", email, user.get("id"))
+        # 登录成功即解除「主动登出」标记
+        self.store.kv_set("logged_out", "")
         return {"uid": str(user["id"]), "user_name": user.get("name"), "books": data.get("books") or []}
 
-    def logout(self) -> None:
-        self.store.save_credential(utoken="")
+    def logout(self, *, full: bool = True) -> dict[str, Any]:
+        """登出。
+
+        full=True 会清空 email / pwd_hash / utoken / uid，并清掉本地账单与
+        元数据缓存，服务回到「全新未登录」状态；否则换账号登录会先读到
+        上一个账号的缓存。devid 保留以便复用设备标识。
+        """
+        cred = self.store.get_credential() or {}
+        purged: dict[str, int] = {}
+        if full:
+            purged = self.store.purge_account_data()
+            self.store.save_credential(
+                email="",
+                pwd_hash="",
+                utoken="",
+                uid="",
+                user_name="",
+                books=[],
+                devname=cred.get("devname") or "qianji-api",
+            )
+            # 标记「用户主动登出」：即使部署时配了 QIANJI_EMAIL/PASSWORD 环境变量，
+            # 也不要偷偷自动登回去，否则用户点了登出却马上又变回已登录。
+            self.store.kv_set("logged_out", "1")
+        else:
+            self.store.save_credential(utoken="")
+        logger.info("已登出（full=%s）", full)
+        return {"logged_in": False, "cleared": "all" if full else "token_only", "purged": purged}
+
+    def is_logged_out(self) -> bool:
+        return self.store.kv_get("logged_out") == "1"
 
     # ---------- 会话 ----------
 
@@ -130,6 +160,9 @@ class QianjiService:
         cred = self.store.get_credential()
         if cred and cred.get("utoken") and cred.get("uid"):
             return cred
+        if self.is_logged_out():
+            # 主动登出后不再用环境变量偷偷登回去，等用户在网页上登录
+            raise ValueError("尚未登录，请先登录钱迹账号")
         self.login()
         cred = self.store.get_credential()
         if not cred or not cred.get("utoken"):
@@ -166,6 +199,9 @@ class QianjiService:
 
     def has_online_credential(self) -> bool:
         """有可用在线凭据（现存 token，或能凭 pwd_hash / 环境变量密码登录）。"""
+        if self.is_logged_out():
+            # 用户主动登出过：即使环境变量里配了密码，也要等他自己在网页上登录
+            return False
         cred = self.store.get_credential() or {}
         if cred.get("utoken") and cred.get("uid"):
             return True

@@ -5,12 +5,19 @@ services:
     container_name: qianji-api
     restart: unless-stopped
     ports:
-      # 局域网可用：0.0.0.0:50011（自家内网，按约定不做鉴权）
+      # 左边是宿主机端口，改这里即可换端口
       - "50011:50011"
     environment:
       QIANJI_DB_PATH: /data/qianji.db
       QIANJI_CACHE_TTL: ${QIANJI_CACHE_TTL:-300}
-      # 如需对外暴露再启用下面两项
+
+      # 可选：给服务本身加一道访问密钥。设了之后打开网页会先要求输入它。
       QIANJI_API_KEY: ${QIANJI_API_KEY:-}
+
+      # 可选：想跳过网页登录、开机即用，就填这两个。
+      # 留空（推荐）则第一次打开网页时用钱迹账号密码登录，之后自动续期。
+      # 注意：填了密码后，网页上的"登出"也会生效，不会被自动登回去。
+      QIANJI_EMAIL: ${QIANJI_EMAIL:-}
+      QIANJI_PASSWORD: ${QIANJI_PASSWORD:-}
     volumes:
       - ./data:/data
