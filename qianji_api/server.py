@@ -93,7 +93,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.1.3",
+    version="4.1.4",
     lifespan=lifespan,
 )
 
@@ -266,6 +266,7 @@ def health():
         "cached_bills": svc.store.count_bills(),
         "last_sync_at": svc.store.latest_synced_at(),
         "cache_ttl": svc.cache_ttl,
+        "offline_ready": svc.offline_ready(),
     }
 
 
@@ -946,6 +947,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 

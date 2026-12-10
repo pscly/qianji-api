@@ -316,6 +316,15 @@
   .imgbadge{display:inline-block; margin-right:6px; font-size:10.5px; color:var(--brand);
     background:var(--brand-soft); border-radius:5px; padding:0 5px; vertical-align:1px; font-variant-numeric:tabular-nums}
 
+  /* 离线浏览提示条 */
+  .offlinebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    margin-bottom:14px; padding:10px 14px; border-radius:var(--r);
+    background:color-mix(in srgb, var(--warn, #b45309) 12%, transparent);
+    border:1px solid color-mix(in srgb, var(--warn, #b45309) 34%, transparent);
+    font-size:12.5px; color:var(--text-2)}
+  .offlinebar b{color:var(--warn, #b45309)}
+  .offlinebar .btn{margin-left:auto; padding:5px 12px; font-size:12px}
+
   /* 大图预览 */
   #lightbox{position:fixed; inset:0; z-index:120; display:none; align-items:center; justify-content:center;
     background:rgba(8,10,14,.9); padding:24px 24px 60px; cursor:zoom-out}
@@ -740,6 +749,7 @@
     </div>
 
     <button class="btn primary" id="authSubmit">登录</button>
+    <button class="btn ghost" id="authOffline" style="display:none">先看本地导入的数据</button>
     <button class="toggle" id="authSwitch" style="display:none"></button>
 
     <div class="note">
@@ -766,6 +776,7 @@ const state = {
   auditTotal: 0,
   analysisLoaded: false,
   overview: null,
+  offline: false,
 };
 
 const TYPE_LABEL = {0:"支出",1:"收入",2:"转账",3:"不计入",4:"收款",6:"借入",7:"借出",9:"还款",10:"债务利息",11:"借款利息"};
@@ -827,7 +838,7 @@ async function api(path, opts){
 
 /* ---------- 登录门 ---------- */
 function showAuth(opts){
-  const { needKey, needLogin, err } = opts || {};
+  const { needKey, needLogin, err, offlineReady } = opts || {};
   $("authGate").classList.add("show");
   const box = $("authErr");
   box.classList.toggle("show", Boolean(err));
@@ -835,6 +846,8 @@ function showAuth(opts){
 
   $("keyStep").style.display = needKey ? "block" : "none";
   $("loginStep").style.display = needLogin && !needKey ? "block" : "none";
+  // 导过本地数据时给一个只读入口
+  $("authOffline").style.display = needLogin && !needKey && offlineReady ? "block" : "none";
 
   if (needKey){
     $("authTitle").textContent = "需要访问密钥";
@@ -844,7 +857,9 @@ function showAuth(opts){
     setTimeout(() => $("authKey").focus(), 60);
   } else if (needLogin){
     $("authTitle").textContent = "登录钱迹账号";
-    $("authSub").textContent = "输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。";
+    $("authSub").textContent = offlineReady
+      ? "登录后会同步最新账单；也可以先用「查看本地数据」，只看客户端上次同步的快照（只读）。"
+      : "输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。";
     $("authSubmit").textContent = "登录";
     $("authSwitch").style.display = "none";
     setTimeout(() => $("authEmail").focus(), 60);
@@ -905,6 +920,7 @@ async function doAuth(){
 }
 
 $("authSubmit").onclick = doAuth;
+$("authOffline").onclick = enterOffline;
 $("authEmail").addEventListener("keydown", (e) => { if (e.key === "Enter") $("authPassword").focus(); });
 $("authPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
 $("authKey").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
@@ -1121,8 +1137,8 @@ async function openDetail(id){
       try { await navigator.clipboard.writeText(String(b.id)); toast("已复制账单 ID", "ok"); }
       catch (e) { toast("复制失败，请手动选择", "err"); }
     };
-    $("drEdit").onclick = () => { closeDrawer(); openEdit(b); };
-    $("drUndo").onclick = () => undoBill(b.id);
+    $("drEdit").onclick = () => { if (offlineGuard()) return; closeDrawer(); openEdit(b); };
+    $("drUndo").onclick = () => { if (offlineGuard()) return; undoBill(b.id); };
   } catch (e) {
     $("drawer").innerHTML = `<h3>账单详情 <button class="close" id="drClose">×</button></h3>
       <div class="warn">加载失败：${esc(e.message)}</div>`;
@@ -1131,6 +1147,7 @@ async function openDetail(id){
 }
 
 async function undoBill(id){
+  if (offlineGuard()) return;
   let preview;
   try { preview = await api(`/api/v1/bills/${encodeURIComponent(id)}/undo?dry_run=true`, { method: "POST" }); }
   catch (e) { toast("无法撤销：" + e.message, "err"); return; }
@@ -1244,7 +1261,7 @@ function renderRows(){
     }).join("");
 
     tbody.querySelectorAll("[data-edit]").forEach((btn) => {
-      btn.onclick = (ev) => { ev.stopPropagation(); const it = state.items.find((x) => String(x.id) === btn.dataset.edit); if (it) openEdit(it); };
+      btn.onclick = (ev) => { ev.stopPropagation(); if (offlineGuard()) return; const it = state.items.find((x) => String(x.id) === btn.dataset.edit); if (it) openEdit(it); };
     });
     tbody.querySelectorAll("[data-detail]").forEach((btn) => {
       btn.onclick = (ev) => { ev.stopPropagation(); openDetail(btn.dataset.detail); };
@@ -1497,6 +1514,34 @@ async function startApp(){
   await loadTags();
   quickRange("month");
   await refreshAll();
+  renderOfflineBanner();
+}
+
+/* ---------- 离线（只读）模式 ---------- */
+function enterOffline(){
+  state.offline = true;
+  hideAuth();
+  startApp().catch((e) => toast("加载失败：" + e.message, "err"));
+}
+
+function renderOfflineBanner(){
+  const old = $("offlineBar");
+  if (old) old.remove();
+  if (!state.offline) return;
+  const bar = document.createElement("div");
+  bar.id = "offlineBar";
+  bar.className = "offlinebar";
+  bar.innerHTML = '<b>离线浏览</b>：显示的是本机客户端上次同步的快照，没有连接钱迹账号，'
+    + "修改与同步已禁用。<button class='btn ghost' id='obLogin'>登录账号</button>";
+  const main = document.querySelector(".content");
+  if (main) main.insertBefore(bar, main.firstChild);
+  const btn = $("obLogin");
+  if (btn) btn.onclick = () => { state.offline = false; showAuth({ needLogin: true, offlineReady: true }); };
+}
+
+function offlineGuard(){
+  if (state.offline){ toast("离线浏览模式不能修改，请先登录账号", "err"); return true; }
+  return false;
 }
 
 async function boot(){
@@ -1522,7 +1567,7 @@ async function boot(){
   updateAccount(health);
 
   if (!health.logged_in){
-    showAuth({ needLogin: true });
+    showAuth({ needLogin: true, offlineReady: Boolean(health.offline_ready) });
     return;
   }
 
@@ -1598,6 +1643,7 @@ function buildPatch(bill){
 }
 
 async function saveEdit(bill){
+  if (offlineGuard()) return;
   const patch = buildPatch(bill);
   if (!Object.keys(patch).length){ closeModal(); toast("没有改动"); return; }
 
@@ -1633,6 +1679,7 @@ async function saveEdit(bill){
 
 /* ---------- 批量 ---------- */
 function bulkDialog(kind){
+  if (offlineGuard()) return;
   const ids = [...state.selected];
   if (!ids.length){ toast("先勾选账单"); return; }
   const meta = state.meta || {};
@@ -1756,6 +1803,7 @@ $("btnRefresh").onclick = async () => {
 };
 
 $("btnSync").onclick = async () => {
+  if (offlineGuard()) return;
   $("btnSync").disabled = true; $("btnSync").textContent = "同步中…";
   try {
     const r = await api("/api/v1/sync", { method: "POST" });
@@ -1767,3 +1815,4 @@ $("btnSync").onclick = async () => {
 </script>
 </body>
 </html>
+

@@ -363,6 +363,15 @@ class QianjiService:
                     pass
             return self._build_meta()
 
+    def offline_ready(self) -> bool:
+        """有没有可浏览的本地数据（导过客户端库、但没登录账号）。"""
+        if self.has_online_credential() or self.is_logged_out():
+            return False
+        try:
+            return self.store.count_bills() > 0
+        except sqlite3.Error:
+            return False
+
     def _offline_meta(self) -> dict[str, Any]:
         """没有在线登录时用本地数据拼一份 meta，别让仪表盘/导出/摘要直接 400。
 
@@ -386,12 +395,12 @@ class QianjiService:
             books = [{"bookid": -1, "name": "默认账本"}]
 
         categories = [
-            {"id": c, "name": old_names_cat.get(str(c)) or str(c)}
+            {"id": c, "name": old_names_cat.get(str(c)) or f"分类{c}"}
             for c in dims.get("categories") or []
             if c is not None
         ]
         assets = [
-            {"id": a, "name": old_names_asset.get(str(a)) or str(a)}
+            {"id": a, "name": old_names_asset.get(str(a)) or f"资产{a}"}
             for a in dims.get("assets") or []
             if a is not None
         ]

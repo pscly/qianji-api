@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.1.3</span>
+      <span class="tag">v4.1.4</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -482,6 +482,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.1.4</code></td><td>网页端支持<b>离线浏览</b>：导过本地数据但没登录时，登录卡片上多一个「先看本地数据」入口，进入后看到的是客户端上次同步的快照，顶部有提示条，<b>修改 / 同步 / 撤销全部拦住</b>；主动登出后入口不再出现（空库照旧返回 400，页面弹登录）。</td></tr>
           <tr><td><code>v4.1.3</code></td><td>修：离线导入后仪表盘满屏 ID、统计/导出/digest 全部 400（没登录且无缓存时用本地数据兜底 meta，并把客户端库里的账本/资产/分类名称一起导入）；聚合接口改走精简查询，5 万条下快约 3 倍（总览 546→203ms）。</td></tr>
           <tr><td><code>v4.1.2</code></td><td>修：批量修改把 <code>dry_run</code> 写在 body 里会被静默忽略（等于直接真改），现在 body/query 都认且未知字段报错；单笔修改确认框里看不到差异（差异是点完确认才插入的），改为确认前一并展示中文差异；编辑弹窗只改备注会顺带把时间改掉最多 59 秒；差异里时间显示为裸时间戳。新增 <code>/api/v1/import/local</code> 与 <code>import-local</code>/<code>backup</code> CLI。</td></tr>
           <tr><td><code>v4.1.1</code></td><td>修：设了访问密钥后浏览器取图 401（新增 Cookie 会话通道）；图片 key 形态校验、上游 404 正确映射；图片缓存加上限与淘汰；导出被 limit 截断时给出提示；网页导出支持选格式；CLI 图片下载改到 ./qianji-images；清理死代码。</td></tr>
@@ -919,6 +920,7 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 
 
 
