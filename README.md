@@ -73,6 +73,7 @@ python -m qianji_api serve
 | 换账号 | 侧栏左下角点 ⏻ 登出，再登录另一个账号 |
 | 不想在网页登录 | 配 `QIANJI_EMAIL` / `QIANJI_PASSWORD` 环境变量，开机即用 |
 | 给服务加访问口令 | 配 `QIANJI_API_KEY`，网页会先要求输入它 |
+| 让别的网页直接调 | 配 `QIANJI_CORS_ORIGINS=http://a.com,http://b.com`（默认关闭） |
 
 登录状态与账单数据都保存在数据卷里，容器重启不用重新登录。
 
@@ -150,6 +151,10 @@ http://billimg.qianjiapp.com/<key>!webporigin → 200 原图（1440×3200）
 
 本服务的 `/api/v1/image/{key}` 会自动补样式并落本地缓存，网页里直接用它。
 
+> 图片缓存有数量上限（默认 2000 张，按最久未访问淘汰），不会把磁盘塞满。
+> 设了 `QIANJI_API_KEY` 时，网页会先用密钥换一个 HttpOnly Cookie——
+> 浏览器的 `<img>` 带不上自定义请求头，没有 Cookie 通道图片会全部 401。
+
 ## 接口一览
 
 完整参数与示例见 `/api` 文档站。
@@ -189,6 +194,8 @@ GET    /api/v1/audit               修改审计日志
 
 GET    /api/v1/export              导出（csv / json / jsonl / md）
 GET    /api/v1/export/csv          [兼容] 只导出 CSV
+POST   /api/v1/auth/session        用访问密钥换 HttpOnly Cookie（浏览器取图用）
+DELETE /api/v1/auth/session        清除该 Cookie
 POST   /api/v1/raw/{ctrl}/{act}    透传任意上游接口
 
 POST   /api/v1/backup              立即备份
@@ -289,13 +296,14 @@ qianji_api/
 
 | 项目 | 结果 |
 |---|---|
-| 离线单测 | 47 项（协议/补丁/时间/聚合/存储/审计/备份/版本） |
-| 图片与导出单测 | 22 项（样式别名/URL 拼接/缓存/四种导出/CLI 参数） |
-| 登录流程端到端 | 14 项（假上游 + 空库） |
+| 离线单测 | 89 项（协议/补丁/时间/聚合/存储/审计/备份/版本/图片/导出/CLI 参数/密钥通道） |
+| 登录流程端到端 | 15 项（假上游 + 空库） |
 | 登录页浏览器断言 | 16 项 |
 | CLI 端到端 | 31 项（真实 HTTP 调用） |
 | 主界面浏览器断言 | 67 项 |
 | 图片链路 | 240 / 640 / 原图三种尺寸实测可取，代理命中缓存，页面解码成功 |
+| 访问密钥下的图片 | 浏览器实测：请求经 Cookie 通过鉴权（不再 401） |
+| 导出截断提示 | `X-Total-Count` / `X-Result-Truncated` 与 md 内提示均验证 |
 | 容器 | 用 GHCR 镜像 + 空数据卷跑通登录与全流程 |
 
 ## 免责声明

@@ -186,6 +186,9 @@
   .field{display:flex; flex-direction:column; gap:5px; min-width:0}
   .field label{font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500}
   .filters input,.filters select,.filters .btn{width:100%}
+  .export-row{display:flex; gap:6px; align-items:stretch}
+  .export-row select{flex:1 1 auto; min-width:0}
+  .export-row .btn{flex:0 0 42px; width:42px; padding:7px 0; justify-content:center; font-size:15px}
 
   /* 小结条 */
   .summary{
@@ -548,7 +551,18 @@
             <div class="field"><label for="fMin">金额 ≥</label><input id="fMin" type="number" step="0.01" placeholder="0.00"></div>
             <div class="field"><label for="fMax">金额 ≤</label><input id="fMax" type="number" step="0.01" placeholder="不限"></div>
             <div class="field"><label>&nbsp;</label><button class="btn" id="btnReset">重置</button></div>
-            <div class="field"><label>&nbsp;</label><a class="btn ghost" id="btnCsv" href="#">导出 CSV</a></div>
+            <div class="field">
+              <label for="fExportFmt">导出</label>
+              <div class="export-row">
+                <select id="fExportFmt">
+                  <option value="csv">CSV</option>
+                  <option value="md">Markdown</option>
+                  <option value="json">JSON</option>
+                  <option value="jsonl">JSONL</option>
+                </select>
+                <a class="btn ghost" id="btnCsv" href="#" title="按当前筛选导出">↓</a>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -842,6 +856,9 @@ async function doAuth(){
     localStorage.setItem("qj-apikey", key);
     $("authSubmit").disabled = true;
     try {
+      // 换一个 HttpOnly Cookie：浏览器的 <img> 带不了自定义头，
+      // 没这个 Cookie 的话凭证图片会 401
+      await api("/api/v1/auth/session", { method: "POST" });
       const h = await api("/api/v1/health");
       if (h.logged_in){ hideAuth(); await startApp(); }
       else showAuth({ needLogin: true });
@@ -1260,7 +1277,9 @@ async function loadBills(){
   renderRows();
   const p = Object.assign({}, params);
   delete p.limit; delete p.offset; delete p.order;
-  $("btnCsv").href = "/api/v1/export/csv?" + qs(p);
+  p.format = $("fExportFmt") ? $("fExportFmt").value : "csv";
+  p.download = "true";
+  $("btnCsv").href = "/api/v1/export?" + qs(p);
   await loadSummary();
 }
 async function loadOverview(){
@@ -1441,11 +1460,18 @@ async function boot(){
     health = await api("/api/v1/health");
   } catch (e) {
     if (e.status === 401){
-      showAuth({ needKey: true });
+      // 存过密钥但 Cookie 丢了（比如清了浏览器数据），重新换一次
+      if (localStorage.getItem("qj-apikey")){
+        try { await api("/api/v1/auth/session", { method: "POST" }); health = await api("/api/v1/health"); }
+        catch (e2) { showAuth({ needKey: true }); return; }
+      } else {
+        showAuth({ needKey: true });
+        return;
+      }
+    } else {
+      showAuth({ needLogin: true, err: "无法连接服务：" + e.message });
       return;
     }
-    showAuth({ needLogin: true, err: "无法连接服务：" + e.message });
-    return;
   }
   updateAccount(health);
 
@@ -1668,6 +1694,7 @@ $("btnReset").onclick = () => {
 $("btnPrev").onclick = () => { state.offset = Math.max(0, state.offset - state.limit); loadBills().catch(() => toast("翻页失败", "err")); };
 $("btnNext").onclick = () => { state.offset += state.limit; loadBills().catch(() => toast("翻页失败", "err")); };
 $("pageSize").onchange = (e) => { state.limit = Number(e.target.value); state.offset = 0; loadBills().catch(() => toast("加载失败", "err")); };
+$("fExportFmt").onchange = () => { loadBills().catch(() => {}); };
 
 $("thTime").onclick = () => { state.order = state.order === "time_desc" ? "time_asc" : "time_desc"; state.offset = 0; loadBills().catch(() => toast("排序失败", "err")); };
 $("thAmount").onclick = () => { state.order = state.order === "amount_desc" ? "amount_asc" : "amount_desc"; state.offset = 0; loadBills().catch(() => toast("排序失败", "err")); };

@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
+import re
 import time
 import urllib.error
 import urllib.request
@@ -57,9 +57,7 @@ def normalize_style(style: str | None) -> tuple[str, str]:
 
 def build_url(key: str, style: str = "small", host: str = DEFAULT_HOST) -> str:
     """拼出可直接访问的图片地址。key 里已经带样式时不重复追加。"""
-    k = str(key).strip()
-    if not k:
-        raise ValueError("图片 key 为空")
+    k = validate_key(key)
     host = (host or DEFAULT_HOST).rstrip("/") + "/"
     if "!" in k:
         return host + k
@@ -76,8 +74,10 @@ def images_for(bill: dict[str, Any], host: str = DEFAULT_HOST) -> list[dict[str,
     for key in raw:
         if key is None:
             continue
-        k = str(key).strip()
-        if not k:
+        try:
+            k = validate_key(str(key))
+        except ValueError:
+            # 脏数据（含非法字符）直接跳过，不让整条账单的图片列表失败
             continue
         item: dict[str, Any] = {"key": k}
         for alias in STYLES:
@@ -87,12 +87,16 @@ def images_for(bill: dict[str, Any], host: str = DEFAULT_HOST) -> list[dict[str,
 
 
 class ImageCache:
-    """磁盘缓存。成功取到的图片落盘，之后即使上游抖动也能出图。"""
+    """磁盘缓存。成功取到的图片落盘，之后即使上游抖动也能出图。
 
-    def __init__(self, cache_dir: str | Path, ttl: int = 7 * 86400):
+    带数量上限：超过 max_files 时按最久未访问优先淘汰，避免长期运行把磁盘塞满。
+    """
+
+    def __init__(self, cache_dir: str | Path, ttl: int = 7 * 86400, max_files: int = 2000):
         self.dir = Path(cache_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.ttl = ttl
+        self.max_files = max_files
 
     def _path(self, key: str, style: str) -> Path:
         digest = hashlib.sha256(f"{key}|{style}".encode()).hexdigest()[:32]
@@ -105,7 +109,13 @@ class ImageCache:
         if self.ttl and (time.time() - p.stat().st_mtime) > self.ttl:
             return None
         try:
-            return p.read_bytes(), "cache"
+            data = p.read_bytes()
+            # 刷新访问时间，让常用图片不被优先淘汰
+            try:
+                p.touch()
+            except OSError:
+                pass
+            return data, "cache"
         except OSError:
             return None
 
@@ -121,6 +131,22 @@ class ImageCache:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+            return
+        self._evict_if_needed()
+
+    def _evict_if_needed(self) -> None:
+        if self.max_files <= 0:
+            return
+        try:
+            files = sorted(self.dir.glob("*.webp"), key=lambda f: f.stat().st_mtime)
+        except OSError:
+            return
+        excess = len(files) - self.max_files
+        for f in files[: max(0, excess)]:
+            try:
+                f.unlink()
+            except OSError:
+                pass
 
     def stats(self) -> dict[str, Any]:
         files = list(self.dir.glob("*.webp"))
@@ -129,6 +155,7 @@ class ImageCache:
             "files": len(files),
             "bytes": sum(f.stat().st_size for f in files if f.exists()),
             "ttl_seconds": self.ttl,
+            "max_files": self.max_files,
         }
 
     def purge(self) -> int:
@@ -142,8 +169,32 @@ class ImageCache:
         return n
 
 
+class ImageError(RuntimeError):
+    """取图失败，带上游状态码，便于上层映射成 404 / 502。"""
+
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = status
+
+
+_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-!]{1,200}$")
+
+
+def validate_key(key: str) -> str:
+    """校验图片 key 形态。
+
+    只允许七牛对象名常见的字符，挡住路径穿越、URL 注入这类输入。
+    """
+    k = (key or "").strip()
+    if not k:
+        raise ValueError("图片 key 为空")
+    if not _KEY_RE.fullmatch(k):
+        raise ValueError("图片 key 含非法字符（只允许字母、数字、下划线、点、短横线、感叹号）")
+    return k
+
+
 def fetch(url: str, timeout: float = 20.0) -> bytes:
-    """下载一张图。失败时抛出带原因的错误，方便上层给出可读提示。"""
+    """下载一张图。失败时抛出 ImageError，带上游状态码。"""
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://www.qianjiapp.com/"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -154,6 +205,10 @@ def fetch(url: str, timeout: float = 20.0) -> bytes:
             body = e.read()[:200]
         except Exception:
             pass
-        raise RuntimeError(f"图片服务器返回 {e.code}: {body.decode('utf-8', 'replace')}") from e
+        raise ImageError(
+            f"图片服务器返回 {e.code}: {body.decode('utf-8', 'replace')}", status=e.code
+        ) from e
     except urllib.error.URLError as e:
-        raise RuntimeError(f"无法连接图片服务器: {e.reason}") from e
+        raise ImageError(f"无法连接图片服务器: {e.reason}", status=0) from e
+    except TimeoutError as e:
+        raise ImageError("取图超时", status=0) from e

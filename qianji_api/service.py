@@ -786,13 +786,14 @@ class QianjiService:
     def image_bytes(self, key: str, style: str = "small") -> tuple[bytes, str]:
         """取图片字节。优先本地缓存，未命中才回源，成功后写缓存。"""
         alias, _ = images.normalize_style(style)
-        cached = self.image_cache.get(key, alias)
+        safe_key = images.validate_key(key)
+        cached = self.image_cache.get(safe_key, alias)
         if cached:
             return cached[0], "cache"
-        url = images.build_url(key, alias)
+        url = images.build_url(safe_key, alias)
         data = images.fetch(url)
         if data:
-            self.image_cache.put(key, alias, data)
+            self.image_cache.put(safe_key, alias, data)
         return data, "network"
 
     def image_cache_stats(self) -> dict[str, Any]:

@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.1.0</span>
+      <span class="tag">v4.1.1</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -480,6 +480,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.1.1</code></td><td>修：设了访问密钥后浏览器取图 401（新增 Cookie 会话通道）；图片 key 形态校验、上游 404 正确映射；图片缓存加上限与淘汰；导出被 limit 截断时给出提示；网页导出支持选格式；CLI 图片下载改到 ./qianji-images；清理死代码。</td></tr>
           <tr><td><code>v4.1.0</code></td><td>账单凭证图片（三种尺寸 + 代理缓存，解决私有桶 401）；多格式导出（csv/json/jsonl/md）；<code>/digest</code> AI 摘要；CLI 重写为 HTTP 客户端并支持 <code>--json</code>；修复多线程共用 sqlite 连接导致的偶发 500。</td></tr>
           <tr><td><code>v4.0.0</code></td><td>重做前端视觉与三栏导航；补全 API 文档站；新增 insights / 备份恢复；统一错误结构；字段校验收紧。</td></tr>
           <tr><td><code>v3.0.0</code></td><td>dry-run 预览、撤销、审计日志、自动备份、筛选小结、字段裁剪。</td></tr>
@@ -559,6 +560,10 @@ const E = [
     body:`{"email": "you@example.com", "password": "your-password"}`,
     resp:`{"ok": true, "uid": "220000000000000000000", "user_name": "y", "books": [...]}` },
 
+  { grp:"基础", id:"session", m:"POST", p:"/api/v1/auth/session", d:"用访问密钥换一个 HttpOnly Cookie。<b>为什么需要</b>：浏览器的 <code>&lt;img&gt;</code> 带不上自定义请求头，设了 <code>QIANJI_API_KEY</code> 后如果只有请求头通道，凭证图片会全部 401。网页登录时会自动调它。DELETE 同一路径清除 Cookie。",
+    params:[],
+    resp:`{"ok": true, "cookie": true, "expires_in": 604800}` },
+
   { grp:"基础", id:"logout", m:"POST", p:"/api/v1/auth/logout", d:"登出。默认 <b>full=true</b>：清空账号凭据，并清掉本地账单/元数据/审计缓存，避免换账号后看到上一个账号的数据。",
     params:[["full","bool","否","true（默认）清空全部；false 只清 token"]],
     resp:`{"ok": true, "logged_in": false, "cleared": "all", "purged": {"bill": 2751, "sync_state": 2, "audit": 3}}` },
@@ -632,9 +637,9 @@ Content-Type: image/webp
 Cache-Control: public, max-age=86400
 X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示本次回源` },
 
-  { grp:"账单查询", id:"imagecache", m:"GET", p:"/api/v1/images/cache", d:"图片缓存状态（文件数、占用字节、TTL）。DELETE 同一路径可清空。",
+  { grp:"账单查询", id:"imagecache", m:"GET", p:"/api/v1/images/cache", d:"图片缓存状态（文件数、占用字节、TTL、上限）。DELETE 同一路径可清空。超过上限时按最久未访问淘汰。",
     params:[],
-    resp:`{"ok": true, "dir": "/data/image_cache", "files": 12, "bytes": 483920, "ttl_seconds": 604800}` },
+    resp:`{"ok": true, "dir": "/data/image_cache", "files": 12, "bytes": 483920, "ttl_seconds": 604800, "max_files": 2000}` },
   { grp:"统计", id:"overview", m:"GET", p:"/api/v1/stats/overview", d:"总览：本月 / 本年 / 累计收支 + 资产总额 + 缓存情况。首页顶部卡片用它。",
     params:[["refresh","bool","否","true 先同步"]],
     resp:`{
@@ -761,7 +766,7 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
 }` },
 
   /* ---------- 导出 ---------- */
-  { grp:"导出与透传", id:"export", m:"GET", p:"/api/v1/export", d:"按筛选条件导出，支持 <b>csv / json / jsonl / md</b> 四种格式。jsonl 适合流式喂给模型，md 直接是可读报表。筛选参数与 /api/v1/bills 一致。",
+  { grp:"导出与透传", id:"export", m:"GET", p:"/api/v1/export", d:"按筛选条件导出，支持 <b>csv / json / jsonl / md</b> 四种格式。jsonl 适合流式喂给模型，md 直接是可读报表。筛选参数与 /api/v1/bills 一致。<br>响应头 <code>X-Total-Count</code> 是命中总数，被 <code>limit</code> 截断时额外带 <code>X-Result-Truncated: true</code>。",
     params:[
       ["format","enum","否","csv（默认）/ json / jsonl / md"],
       ["q / since / until / book_id / type / cateid / assetid / tag / min_amount / max_amount","","否","同 /api/v1/bills"],
@@ -901,4 +906,5 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 

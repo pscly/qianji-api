@@ -285,7 +285,7 @@ def cmd_digest(api: Api, args) -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0
     s = data.get("summary") or {}
-    print(f"# 钱迹账单摘要\n")
+    print("# 钱迹账单摘要\n")
     print(f"- 条数：{s.get('count')}")
     print(f"- 支出：{_money(s.get('expense'))}")
     print(f"- 收入：{_money(s.get('income'))}")
@@ -330,7 +330,7 @@ def cmd_images(api: Api, args) -> int:
             print(f"  medium {it['medium']}")
             print(f"  origin {it['origin']}")
     if args.download:
-        outdir = args.output or "."
+        outdir = args.output or "qianji-images"
         os.makedirs(outdir, exist_ok=True)
         for it in data.get("items", []):
             raw = api.raw_bytes(f"/api/v1/image/{it['key']}", {"style": args.style})
@@ -338,6 +338,7 @@ def cmd_images(api: Api, args) -> int:
             with open(path, "wb") as f:
                 f.write(raw)
             print(f"  已保存 {path}（{len(raw)} 字节）", file=sys.stderr)
+        print(f"共 {len(data.get('items', []))} 张，目录 {outdir}", file=sys.stderr)
     return 0
 
 
@@ -489,7 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     im.add_argument("bill_id")
     im.add_argument("--style", default="small", choices=["small", "medium", "origin"])
     im.add_argument("--download", action="store_true", help="把图片下载到本地")
-    im.add_argument("-o", "--output", help="下载目录，默认当前目录")
+    im.add_argument("-o", "--output", default="qianji-images", help="下载目录，默认 ./qianji-images")
 
     sy = sub.add_parser("sync", help="同步最新账单", parents=[common])
     sy.add_argument("--full", action="store_true")

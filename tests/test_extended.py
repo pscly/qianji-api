@@ -8,7 +8,6 @@ import pydantic
 import pytest
 
 from qianji_api.service import QianjiService
-from qianji_api.store import Store
 
 
 def _svc(tmp_path, rows):

@@ -75,6 +75,111 @@ def test_image_cache_roundtrip(tmp_path):
     assert cache.get("_k", "small") is None
 
 
+def test_image_cache_evicts_when_over_limit(tmp_path):
+    """缓存必须有上限，否则长期运行会把磁盘塞满。"""
+    cache = images.ImageCache(tmp_path / "c", max_files=3)
+    for i in range(6):
+        cache.put(f"_k{i}", "small", b"x" * 10)
+        time.sleep(0.01)
+    assert cache.stats()["files"] <= 3
+    # 最新的应该还在
+    assert cache.get("_k5", "small") is not None
+
+
+# ---------------- key 校验 ----------------
+
+
+def test_validate_key_accepts_normal_key():
+    assert images.validate_key("_6805f110a9204e9cabe5cbb32c4ac3b7") == "_6805f110a9204e9cabe5cbb32c4ac3b7"
+    assert images.validate_key("_a-b.c!webporigin") == "_a-b.c!webporigin"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "   ", "../etc/passwd", "http://evil.com/a", "a?token=1", "a/b", "a b", "a%2Fb", "x" * 201],
+)
+def test_validate_key_rejects_bad(bad):
+    with pytest.raises(ValueError):
+        images.validate_key(bad)
+
+
+def test_build_url_rejects_bad_key():
+    with pytest.raises(ValueError):
+        images.build_url("../../etc/passwd")
+
+
+def test_images_for_skips_invalid_keys():
+    bill = {"images": ["_good", "../bad", None, "", "_also_good"]}
+    items = images.images_for(bill)
+    assert [i["key"] for i in items] == ["_good", "_also_good"]
+
+
+def test_image_error_carries_status():
+    err = images.ImageError("boom", status=404)
+    assert err.status == 404
+    assert isinstance(err, RuntimeError)
+
+
+# ---------------- 访问密钥（Cookie 通道） ----------------
+
+
+def test_require_key_accepts_header_and_cookie(monkeypatch):
+    from fastapi import HTTPException
+
+    from qianji_api import server
+
+    monkeypatch.setattr(server, "API_KEY", "secret")
+    # 请求头
+    server.require_key(x_api_key="secret", authorization=None, qj_key=None)
+    # Cookie（浏览器 <img> 唯一能带的方式）
+    server.require_key(x_api_key=None, authorization=None, qj_key="secret")
+    # Bearer
+    server.require_key(x_api_key=None, authorization="Bearer secret", qj_key=None)
+
+    with pytest.raises(HTTPException):
+        server.require_key(x_api_key=None, authorization=None, qj_key="wrong")
+    with pytest.raises(HTTPException):
+        server.require_key(x_api_key=None, authorization=None, qj_key=None)
+
+
+def test_require_key_off_when_no_key_configured(monkeypatch):
+    from qianji_api import server
+
+    monkeypatch.setattr(server, "API_KEY", "")
+    server.require_key(x_api_key=None, authorization=None, qj_key=None)  # 不抛
+
+
+# ---------------- 导出截断 ----------------
+
+
+def _row(i: int) -> dict:
+    return {"date": "2026-12-01 10:00:00", "type_name": "支出", "money": 1.0, "category": "c",
+            "asset": "a", "remark": "", "book": "b", "tags": [], "images": [], "id": str(i), "type": 0}
+
+
+def test_export_json_reports_truncation():
+    out = _export_payload("json", [_row(1), _row(2)], {}, "t", total=10)
+    data = json.loads(out)
+    assert data["count"] == 2
+    assert data["total"] == 10
+    assert data["truncated"] is True
+
+
+def test_export_json_not_truncated():
+    out = _export_payload("json", [_row(1)], {}, "t", total=1)
+    assert json.loads(out)["truncated"] is False
+
+
+def test_export_md_warns_when_truncated():
+    out = _export_payload("md", [_row(1)], {}, "t", total=50)
+    assert "只导出前 1 条" in out
+
+
+def test_export_md_no_warning_when_complete():
+    out = _export_payload("md", [_row(1)], {}, "t", total=1)
+    assert "只导出前" not in out
+
+
 # ---------------- 导出 ----------------
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-import uuid
 
 import pytest
 
@@ -18,7 +17,7 @@ from qianji_api.analytics import (
     weekday_profile,
 )
 from qianji_api.service import _diff_fields, _parse_ts, apply_bill_patch
-from qianji_api.sign import generate_sign, hash_password, md5
+from qianji_api.sign import generate_sign, hash_password
 from qianji_api.store import Store
 
 

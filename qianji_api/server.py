@@ -13,14 +13,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .analytics import TYPE_LABELS_CN
 from .client import QianjiError
+from .images import ImageError
 from .service import QianjiService
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -48,10 +48,19 @@ def get_service() -> QianjiService:
     return _service
 
 
-def require_key(x_api_key: str | None = Header(default=None), authorization: str | None = Header(default=None)):
+def require_key(
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    qj_key: str | None = Cookie(default=None),
+):
+    """校验访问密钥。
+
+    除了请求头，也接受 Cookie：浏览器的 <img src> 无法携带自定义头，
+    没有 Cookie 通道的话，设了 QIANJI_API_KEY 后详情里的凭证图片会全部 401。
+    """
     if not API_KEY:
         return
-    supplied = x_api_key
+    supplied = x_api_key or qj_key
     if not supplied and authorization and authorization.lower().startswith("bearer "):
         supplied = authorization[7:].strip()
     if supplied != API_KEY:
@@ -84,11 +93,31 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.1.0",
+    version="4.1.1",
     lifespan=lifespan,
 )
 
 Auth = Depends(require_key)
+
+# 跨域：默认关闭。需要别的网页直接调时，设 QIANJI_CORS_ORIGINS（逗号分隔，* 表示任意）
+_CORS = (os.environ.get("QIANJI_CORS_ORIGINS") or "").strip()
+if _CORS:
+    from fastapi.middleware.cors import CORSMiddleware
+
+    _origins = ["*"] if _CORS == "*" else [o.strip() for o in _CORS.split(",") if o.strip()]
+    if API_KEY and "*" in _origins:
+        # 带 Cookie 的跨域不允许通配来源，否则浏览器会拒绝，且等于把密钥敞开
+        logger.warning("QIANJI_CORS_ORIGINS=* 与 QIANJI_API_KEY 同时设置无效，请写明具体来源")
+        _origins = []
+    if _origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_origins,
+            allow_credentials=bool(API_KEY),
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["*"],
+            expose_headers=["X-Total-Count", "X-Result-Truncated", "X-Image-Source"],
+        )
 
 
 # ---------------- 模型 ----------------
@@ -250,6 +279,31 @@ def logout_v1(full: bool = Query(True, description="true 清空全部凭据（�
     return {"ok": True, **get_service().logout(full=full)}
 
 
+@app.post(f"{V1}/auth/session", tags=["基础"], summary="用访问密钥换取浏览器 Cookie", dependencies=[Auth])
+def create_session(response: Response):
+    """把访问密钥写进 HttpOnly Cookie。
+
+    浏览器的 <img> / 下载链接带不上自定义请求头，靠这个 Cookie 才能正常取图。
+    """
+    if not API_KEY:
+        return {"ok": True, "cookie": False, "note": "服务未设置 QIANJI_API_KEY，无需 Cookie"}
+    response.set_cookie(
+        key="qj_key",
+        value=API_KEY,
+        max_age=7 * 86400,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"ok": True, "cookie": True, "expires_in": 7 * 86400}
+
+
+@app.delete(f"{V1}/auth/session", tags=["基础"], summary="清除访问密钥 Cookie", dependencies=[Auth])
+def delete_session(response: Response):
+    response.delete_cookie("qj_key", path="/")
+    return {"ok": True, "cleared": True}
+
+
 # ---------------- v1: 账单查询 ----------------
 
 
@@ -342,15 +396,21 @@ def image_proxy(key: str, style: str = Query("small", description="small / mediu
         data, source = get_service().image_bytes(key, style)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ImageError as exc:
+        # 上游 404 说明 key 不存在；其余（超时/连接失败/401）才是 502
+        code = 404 if exc.status == 404 else 502
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if not data:
         raise HTTPException(status_code=404, detail="图片为空")
+    # 设了访问密钥时不要被共享缓存留存
+    cache_control = "private, max-age=86400" if API_KEY else "public, max-age=86400"
     return Response(
         content=data,
         media_type="image/webp",
         headers={
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": cache_control,
             "X-Image-Source": source,
         },
     )
@@ -605,14 +665,21 @@ EXPORT_FORMATS = {
 }
 
 
-def _export_payload(fmt: str, rows: list[dict[str, Any]], meta: dict[str, Any], title: str) -> str:
+def _export_payload(fmt: str, rows: list[dict[str, Any]], meta: dict[str, Any], title: str, total: int | None = None) -> str:
     """把导出行渲染成指定格式。全部返回文本，便于直接落文件或喂给模型。"""
+    truncated = total is not None and total > len(rows)
+
     if fmt == "json":
-        return json.dumps(
-            {"title": title, "exported_at": _now_iso(), "count": len(rows), "items": rows},
-            ensure_ascii=False,
-            indent=2,
-        )
+        payload: dict[str, Any] = {
+            "title": title,
+            "exported_at": _now_iso(),
+            "count": len(rows),
+            "items": rows,
+        }
+        if total is not None:
+            payload["total"] = total
+            payload["truncated"] = truncated
+        return json.dumps(payload, ensure_ascii=False, indent=2)
 
     if fmt == "jsonl":
         return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
@@ -621,6 +688,8 @@ def _export_payload(fmt: str, rows: list[dict[str, Any]], meta: dict[str, Any], 
         buf = io.StringIO()
         buf.write(f"# {title}\n\n")
         buf.write(f"> 导出时间：{_now_iso()}　共 {len(rows)} 条\n\n")
+        if truncated:
+            buf.write(f"> ⚠️ 共 {total} 条，本次只导出前 {len(rows)} 条（调大 limit 或缩小时间范围）\n\n")
         total_out = sum(r["money"] for r in rows if r["type"] == 0)
         total_in = sum(r["money"] for r in rows if r["type"] == 1)
         buf.write(f"- 支出合计：{total_out:.2f}\n- 收入合计：{total_in:.2f}\n- 净额：{total_in - total_out:.2f}\n\n")
@@ -697,9 +766,27 @@ def export_bills(
         refresh=refresh,
     )
     title = _export_title(since, until)
-    body = _export_payload(format, rows, svc.meta(), title)
+    # 复用 list_bills 的 total，用于判断是否被 limit 截断
+    total = svc.list_bills(
+        q=q,
+        since=since,
+        until=until,
+        book_id=book_id,
+        bill_type=type,
+        cateid=cateid,
+        assetid=assetid,
+        tag=tag,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        limit=1,
+        offset=0,
+    )["total"]
+    body = _export_payload(format, rows, svc.meta(), title, total=total)
     media_type, ext = EXPORT_FORMATS[format]
-    headers = {}
+    headers = {"X-Total-Count": str(total)}
+    if total > len(rows):
+        # CSV 里没有地方写提示，用响应头告诉调用方被截断了
+        headers["X-Result-Truncated"] = "true"
     if download:
         fname = f"qianji-bills-{_stamp()}.{ext}"
         headers["Content-Disposition"] = f'attachment; filename="{fname}"'
@@ -748,20 +835,6 @@ def _export_title(since: Any, until: Any) -> str:
 def raw_call(ctrl: str, act: str, body: RawBody | None = None):
     params = (body.params if body else {}) or {}
     return {"ok": True, "result": get_service().call(ctrl, act, params)}
-
-
-def _fmt_time(ts: Any) -> str:
-    try:
-        return datetime.fromtimestamp(int(float(ts)), CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError):
-        return str(ts)
-
-
-def _type_label(tcode: Any) -> str:
-    try:
-        return TYPE_LABELS_CN.get(int(float(tcode)), str(tcode))
-    except (TypeError, ValueError):
-        return str(tcode)
 
 
 # ---------------- 兼容旧路径（上一版接口，保留避免破坏已有脚本） ----------------
@@ -848,5 +921,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 

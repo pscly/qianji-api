@@ -45,3 +45,9 @@ desktop.ini
 
 # ---- 日志 ----
 *.log
+
+# ---- CLI 下载的图片 ----
+
+qianji-images/
+*.webp
+

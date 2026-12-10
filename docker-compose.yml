@@ -1,7 +1,7 @@
 services:
   qianji-api:
     build: .
-    image: qianji-api:4.1.0
+    image: qianji-api:4.1.1
     container_name: qianji-api
     restart: unless-stopped
     ports:
@@ -14,6 +14,12 @@ services:
       # 可选：给服务本身加一道访问密钥。设了之后打开网页会先要求输入它。
       QIANJI_API_KEY: ${QIANJI_API_KEY:-}
 
+      # 可选：允许跨域的来源（逗号分隔）。默认空=关闭。
+      QIANJI_CORS_ORIGINS: ${QIANJI_CORS_ORIGINS:-}
+
+      # 可选：上游地址，一般不用改。
+      QIANJI_BASE_URL: ${QIANJI_BASE_URL:-https://api.qianjiapp.com/}
+
       # 可选：想跳过网页登录、开机即用，就填这两个。
       # 留空（推荐）则第一次打开网页时用钱迹账号密码登录，之后自动续期。
       # 注意：填了密码后，网页上的"登出"也会生效，不会被自动登回去。
@@ -21,4 +27,5 @@ services:
       QIANJI_PASSWORD: ${QIANJI_PASSWORD:-}
     volumes:
       - ./data:/data
+
 
