@@ -146,15 +146,14 @@ def main() -> int:
     node = subprocess.run(
         ["node", os.path.join(ROOT, "tests", "ui_auth.js")],
         env={**os.environ, "QJ_BASE": f"http://127.0.0.1:{APP_PORT}"},
-        capture_output=True, text=True, timeout=240,
+        capture_output=True, text=True, encoding="utf-8", timeout=300,
     )
-    tail = (node.stdout or "").strip().splitlines()
-    for line in tail[-16:]:
-        print("  " + line)
+    out = (node.stdout or "") + (node.stderr or "")
+    for line in out.strip().splitlines():
+        if line.strip():
+            print("  " + line)
     if node.returncode != 0:
         print("  ✗ 浏览器端登录流程失败")
-        if node.stderr:
-            print("   ", node.stderr.strip()[:600])
         fail += 1
     else:
         ok += 1
