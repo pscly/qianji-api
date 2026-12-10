@@ -424,14 +424,17 @@
     .app{grid-template-columns:1fr}
     aside.side{
       position:sticky; top:0; height:auto; flex-direction:row; align-items:center; gap:4px;
-      padding:10px 12px; border-right:none; border-bottom:1px solid var(--line); overflow-x:auto; z-index:40;
+      padding:10px 12px; border-right:none; border-bottom:1px solid var(--line); overflow-x:auto;
+      overflow-y:hidden; flex-wrap:nowrap; z-index:40; scrollbar-width:none;
     }
-    .brand{margin:0 8px 0 0; padding:0}
-    .brand .t2{display:none}
-    nav.nav{flex-direction:row; gap:2px}
+    aside.side::-webkit-scrollbar{display:none}
+    .brand{margin:0 6px 0 0; padding:0; flex:0 0 auto}
+    .brand .txt{display:none}
+    .brand .mark{width:30px; height:30px; font-size:14px}
+    nav.nav{flex-direction:row; flex-wrap:nowrap; gap:2px; flex:0 0 auto}
     nav.nav .group{display:none}
     .side .foot{display:none}
-    .navitem{padding:7px 11px; font-size:13px}
+    .navitem{padding:7px 11px; font-size:13px; white-space:nowrap; flex:0 0 auto}
     .navitem .badge{display:none}
     .content{padding:16px}
     header.topbar{padding:11px 16px}
@@ -453,6 +456,10 @@
     td.chk{justify-content:flex-start; padding-top:9px}
     td.chk::before{content:""}
     .trend{height:92px; gap:6px}
+    /* 窄屏列宽不够，金额标签会和相邻列/说明文字叠在一起，直接隐藏（表格里能看到金额） */
+    .trend .amt{display:none}
+    .trend .lbl{font-size:10px}
+    .trend .pair{height:64px}
     .wbar{height:96px; gap:6px}
     .stat .v{font-size:20px}
     #drawer-root .drawer{width:100%; padding:16px}
