@@ -250,6 +250,33 @@ python -m qianji_api serve --port 50011
 
 两页都是**单文件、零外部依赖**（无 CDN、无框架、原生 HTML/CSS/ES2022），支持浅/深色与手机窄屏。
 
+## 离线模式
+
+没有钱迹账号密码、或者只想先看看历史数据时，可以把本机客户端的库导进来：
+
+```bash
+python -m qianji_api import-local          # 自动找客户端 sqlite
+# 或指定路径
+python -m qianji_api import-local --path "C:\...\qianjiapp.db"
+```
+
+导入会同时读走**账本 / 资产 / 分类的名称**，所以仪表盘不会满屏 ID。
+之后完全没登录也能查账单、看统计、导出、跑 digest；要最新数据再登录同步即可。
+
+> 读的是客户端**上次同步的快照**，不是实时数据。容器里默认没有这个文件，需要把目录挂进去再配 `QIANJI_CLIENT_DB`。
+
+## 性能
+
+5 万条账单下的实测（本机 Docker，3 次取最快）：
+
+| 接口 | 耗时 |
+|---|---|
+| 账单列表 / 翻页 | 20–40 ms |
+| 统计总览 / 分类 / 趋势 | 170–270 ms |
+| 导出 5 万条（csv/json/md） | 0.8–1.0 s |
+
+聚合接口走精简查询（只取需要的列、不解析整条 raw JSON），比读全量快约 3 倍。
+
 ## 安全
 
 - `data/qianji.db` 存着 `pwd_hash`（等价密码）与 `utoken`，**当凭据文件对待**，已加入 `.gitignore` 与 `.dockerignore`

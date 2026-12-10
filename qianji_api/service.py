@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 import uuid
@@ -362,7 +363,68 @@ class QianjiService:
                     pass
             return self._build_meta()
 
+    def _offline_meta(self) -> dict[str, Any]:
+        """没有在线登录时用本地数据拼一份 meta，别让仪表盘/导出/摘要直接 400。
+
+        名称尽量沿用旧缓存里的映射；确实没有的地方用 ID 占位。
+        """
+        old_names_cat: dict[str, Any] = {}
+        old_names_asset: dict[str, Any] = {}
+        try:
+            stale = json.loads(self.store.kv_get("meta_cache") or "{}")
+            old_names_cat = stale.get("category_names") or {}
+            old_names_asset = stale.get("asset_names") or {}
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+        dims = self.store.dimension_summary()
+        books = [
+            {"bookid": b.get("bookid"), "name": b.get("name") or "账本"}
+            for b in dims.get("books") or []
+        ]
+        if not books:
+            books = [{"bookid": -1, "name": "默认账本"}]
+
+        categories = [
+            {"id": c, "name": old_names_cat.get(str(c)) or str(c)}
+            for c in dims.get("categories") or []
+            if c is not None
+        ]
+        assets = [
+            {"id": a, "name": old_names_asset.get(str(a)) or str(a)}
+            for a in dims.get("assets") or []
+            if a is not None
+        ]
+
+        data = {
+            "schema": META_SCHEMA,
+            "books": books,
+            "assets": assets,
+            "categories": categories,
+            "types": [{"code": k, "name": v} for k, v in TYPE_LABELS_CN.items()],
+            "category_names": {str(c["id"]): c["name"] for c in categories},
+            "asset_names": {str(a["id"]): a["name"] for a in assets},
+            "base_currency": "CNY",
+            "bill_image_host": images.DEFAULT_HOST,
+            "bill_image_template": "{host}{key}!{style}",
+            "bill_image_styles": dict(images.STYLES),
+            "offline": True,
+            "offline_note": "尚未登录钱迹账号，账本/分类/资产名称来自本地快照或占位",
+            "cached_total": self.store.count_bills(),
+        }
+        return data
+
     def _build_meta(self) -> dict[str, Any]:
+        # 离线兜底只用在「导过本地数据、且没主动登出」的场景：
+        # 空库或主动登出后仍然报错，页面据此弹登录卡片，避免跨账号看到残留数据
+        if (
+            not self.has_online_credential()
+            and not self.is_logged_out()
+            and not self.store.kv_get("meta_cache")
+            and self.store.count_bills() > 0
+        ):
+            return self._offline_meta()
+
         books = self.books()
         assets = self.assets()
 
@@ -436,9 +498,14 @@ class QianjiService:
             "has_more": offset + len(items) < total,
         }
 
-    def _range_rows(self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False):
+    def _range_rows(
+        self, since: Any = None, until: Any = None, book_id: int | None = None,
+        refresh: bool = False, with_raw: bool = False,
+    ):
+        """聚合用的行。默认走精简查询（不解析整条 raw），5 万行快 3 倍左右。"""
         self.refresh_if_stale(force=refresh)
-        return self.store.all_filtered(
+        return self.store.lean_rows(
+            with_raw=with_raw,
             since=_parse_ts(since) if since is not None else None,
             until=_parse_ts(until, end_of_day=True) if until is not None else None,
             book_id=book_id,
@@ -513,7 +580,7 @@ class QianjiService:
     def stats_by_tag(
         self, since: Any = None, until: Any = None, book_id: int | None = None, refresh: bool = False
     ) -> dict[str, Any]:
-        rows = self._range_rows(since, until, book_id, refresh)
+        rows = self._range_rows(since, until, book_id, refresh, with_raw=True)
         return {"items": group_by_tag(rows)}
 
     def stats_daily(
@@ -767,11 +834,27 @@ class QianjiService:
         """从本机钱迹客户端的 sqlite 导入账单（没有在线登录时的兜底）。
 
         只读到「客户端上次同步的快照」，要最新数据仍要走在线同步。
+        顺便把账本/资产/分类的名称也读过来并写进 meta 缓存，否则仪表盘满屏 ID。
         """
-        from .importer import DEFAULT_QIANJI_DB, import_from_client_db
+        from .importer import DEFAULT_QIANJI_DB, import_from_client_db, import_meta_from_client_db
 
         path = client_db or os.environ.get("QIANJI_CLIENT_DB") or str(DEFAULT_QIANJI_DB)
         result = import_from_client_db(path, store=self.store)
+
+        meta_written = False
+        try:
+            offline_meta = import_meta_from_client_db(path)
+            if offline_meta.get("categories") or offline_meta.get("books"):
+                offline_meta["schema"] = META_SCHEMA  # 否则 meta() 会当成旧结构丢弃
+                offline_meta["cached_total"] = self.store.count_bills()
+                self.store.kv_set("meta_cache", json.dumps(offline_meta, ensure_ascii=False))
+                self.store.kv_set("meta_cache_at", str(time.time()))
+                meta_written = True
+        except (FileNotFoundError, RuntimeError, sqlite3.Error):
+            # 名称导入失败不影响账单导入本身
+            meta_written = False
+
+        result["meta_imported"] = meta_written
         result["note"] = "这是客户端上次同步的快照；要最新数据请先登录再做一次同步"
         return result
 

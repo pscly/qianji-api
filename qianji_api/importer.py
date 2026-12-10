@@ -43,6 +43,80 @@ COLUMN_MAP = {
 }
 
 
+def import_meta_from_client_db(client_db: str | Path = DEFAULT_QIANJI_DB) -> dict[str, Any]:
+    """从客户端库读出账本 / 资产 / 分类的名称，拼成和 /api/v1/meta 一样的结构。
+
+    离线导入后如果只有账单没有名称，仪表盘会满屏 ID；把这几张表一起读过来就没这问题。
+    """
+    src = Path(client_db)
+    if not src.exists():
+        raise FileNotFoundError(f"找不到钱迹客户端数据库: {src}")
+
+    conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+
+    def table_exists(name: str) -> bool:
+        return bool(
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+        )
+
+    def rows_of(name: str) -> list[dict[str, Any]]:
+        if not table_exists(name):
+            return []
+        return [dict(r) for r in conn.execute(f"SELECT * FROM {name}").fetchall()]
+
+    books = [
+        {
+            "bookid": r.get("bookid"),
+            "userid": r.get("userid"),
+            "name": r.get("name"),
+            "cover": r.get("cover"),
+            "createtime": r.get("createtime"),
+            "updatetime": r.get("updatetime"),
+        }
+        for r in rows_of("user_book2")
+        if r.get("bookid") is not None
+    ]
+    assets = [
+        {
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "icon": r.get("icon"),
+            "color": r.get("color"),
+            "money": r.get("money"),
+            "type": r.get("type"),
+            "stype": r.get("stype"),
+            "currency": r.get("currency"),
+        }
+        for r in rows_of("user_asset")
+        if r.get("id") is not None
+    ]
+    categories = [
+        {
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "icon": r.get("icon"),
+            "type": r.get("type"),
+            "sort": r.get("sort"),
+            "bookid": r.get("bookid"),
+            "parentid": r.get("parentid"),
+            "level": r.get("level"),
+        }
+        for r in rows_of("category")
+        if r.get("id") is not None
+    ]
+    conn.close()
+
+    return {
+        "books": books,
+        "assets": assets,
+        "categories": categories,
+        "category_names": {str(c["id"]): c["name"] for c in categories},
+        "asset_names": {str(a["id"]): a["name"] for a in assets},
+        "offline": True,
+    }
+
+
 def import_from_client_db(
     client_db: str | Path = DEFAULT_QIANJI_DB,
     *,
