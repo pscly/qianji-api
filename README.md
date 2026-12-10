@@ -21,8 +21,10 @@
 | 账单查询 | 多条件筛选（时间/账本/类型/分类/资产/标签/关键词/金额区间）、排序、分页、字段裁剪 |
 | 统计聚合 | 总览、月度、分类、资产、标签、每日、月度趋势、星期分布、记账洞察 |
 | 账单修改 | 单笔 / 批量修改，**支持 dry-run 预览**，改错可**撤销** |
+| **凭证图片** | 三种尺寸直链 + 本地缓存代理，网页里可直接看大图 |
+| **导出** | csv / json / jsonl / md 四种格式，可按任意筛选条件导出 |
 | 审计与备份 | 每次修改留 before/after 快照；每日自动备份，可从备份恢复 |
-| 导出 | CSV 导出（带 BOM，Excel 直接打开） |
+| **命令行** | 全部接口都有 CLI，`--json` 输出，方便脚本与 AI 调用 |
 | 页面 | 账单台（三页）+ API 文档站 + Swagger |
 
 不支持新建账单和删除账单——按需求只做查询与修改。
@@ -126,6 +128,28 @@ v = json.dumps({"bills": {"changelist": json.dumps([完整账单字典])}})   # 
 `sync_result.bill.update_ids` 为空——**静默忽略，什么都没改**。
 这条是反复「改 → 全量同步回读 → 比对」才确认的，也是本项目最容易踩的坑。
 
+### 账单图片（关键坑）
+
+账单里的 `images` 是**私有七牛空间**的 key，直接拼地址会失败：
+
+```
+http://billimg.qianjiapp.com/<key>          → 401 {"error":"download token is necessary"}
+http://billimg.qianjiapp.com/<key>!webporigin → 200 原图（1440×3200）
+```
+
+即 URL **必须带图片样式后缀**。七牛对样式化请求走公开缓存，不需要签名，
+而签名用的 AK/SK 既不在客户端里、也没有接口能取到。
+
+三个可用样式（来自客户端 `app.so` 常量）：
+
+| 样式 | 尺寸 | 用途 |
+|---|---|---|
+| `!webpsmall240` | 240×240 | 列表缩略图 |
+| `!webpmd640` | 640×640 | 详情预览 |
+| `!webporigin` | 原图 | 点开看大图 |
+
+本服务的 `/api/v1/image/{key}` 会自动补样式并落本地缓存，网页里直接用它。
+
 ## 接口一览
 
 完整参数与示例见 `/api` 文档站。
@@ -140,6 +164,9 @@ POST   /api/v1/auth/logout         登出并清空本地凭据
 GET    /api/v1/bills               主查询（多条件+排序+分页+fields 裁剪）
 GET    /api/v1/bills/latest        最新账单
 GET    /api/v1/bills/{id}          账单详情
+GET    /api/v1/bills/{id}/images   凭证图片清单（小/中/原图直链）
+GET    /api/v1/image/{key}         图片代理（带缓存，可直接放进 img src）
+GET    /api/v1/images/cache        图片缓存状态（DELETE 清空）
 
 GET    /api/v1/stats/overview      总览
 GET    /api/v1/stats/monthly       月度汇总
@@ -151,6 +178,7 @@ GET    /api/v1/stats/by-tag        按标签
 GET    /api/v1/stats/daily         按天
 GET    /api/v1/stats/trend         月度趋势
 GET    /api/v1/stats/weekday       星期分布
+GET    /api/v1/digest              给 AI 的一页摘要
 
 GET    /api/v1/books|assets|categories|tags
 
@@ -159,7 +187,8 @@ POST   /api/v1/bills/batch         批量改（≤200 条）
 POST   /api/v1/bills/{id}/undo     撤销上次修改
 GET    /api/v1/audit               修改审计日志
 
-GET    /api/v1/export/csv          导出 CSV
+GET    /api/v1/export              导出（csv / json / jsonl / md）
+GET    /api/v1/export/csv          [兼容] 只导出 CSV
 POST   /api/v1/raw/{ctrl}/{act}    透传任意上游接口
 
 POST   /api/v1/backup              立即备份
@@ -173,6 +202,28 @@ POST   /api/v1/backup/{name}/restore?confirm=true   从备份恢复
 - 账单 ID 是 19 位整数，**一律字符串**（按 JSON number 会丢精度）
 - 金额为正数，方向由 `type` 决定：`0` 支出 / `1` 收入 / `2` 转账 / `3` 不计入
 - 查询走本地缓存，超过 `300s` 自动增量同步；加 `refresh=true` 强制先同步
+
+## 命令行
+
+内置 CLI，默认连正在运行的服务（复用登录态），所有命令支持 `--json`。
+
+```bash
+python -m qianji_api status
+python -m qianji_api bills --month 2026-12 --limit 20
+python -m qianji_api bills --type 0 --min-amount 500 --json
+python -m qianji_api search 外卖
+python -m qianji_api stats monthly --month 2026-12
+python -m qianji_api stats insights
+python -m qianji_api digest --since 2026-12-01        # 给 AI 的一页摘要
+python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
+python -m qianji_api export --format jsonl -o all.jsonl
+python -m qianji_api images <账单ID> --style origin --download
+python -m qianji_api sync
+python -m qianji_api serve --port 50011
+```
+
+连远程实例：`--base http://host:50011 --api-key <key>`。
+`digest` 输出 Markdown，`bills --json` / `export --format jsonl` 输出机器可读格式。
 
 ## 页面
 
@@ -200,10 +251,13 @@ POST   /api/v1/backup/{name}/restore?confirm=true   从备份恢复
 pip install pytest
 
 # 离线单测（不联网、不碰真实账号）
-python -m pytest tests/test_core.py tests/test_extended.py tests/test_version.py -q   # 46 项
+python -m pytest tests/test_core.py tests/test_extended.py tests/test_version.py -q   # 47 项
+python -m pytest tests/test_images_export.py -q                                      # 22 项：图片/导出/CLI 参数
 
 # 登录流程端到端：假上游 + 空库 + 浏览器，全程不接触真实账号
 python tests/test_login_flow.py
+# CLI 端到端：假上游 + 真实 HTTP 调用
+python tests/test_cli_flow.py
 
 # 前端交互断言（需要服务在跑，用系统 Chrome 无头）
 npm i playwright-core
@@ -224,11 +278,25 @@ qianji_api/
 ├── sync.py        服务端驱动分页同步
 ├── service.py     业务编排：登录续期、查询、统计、修改
 ├── analytics.py   聚合统计纯函数
+├── images.py      账单图片：样式后缀、URL 构造、磁盘缓存、代理下载
 ├── importer.py    从本机客户端库导入历史账单（离线兜底）
 ├── server.py      FastAPI：v1 接口 + 页面
 ├── cli.py         命令行
 └── static/        index.html（账单台）· api.html（文档站）
 ```
+
+## 验证状态
+
+| 项目 | 结果 |
+|---|---|
+| 离线单测 | 47 项（协议/补丁/时间/聚合/存储/审计/备份/版本） |
+| 图片与导出单测 | 22 项（样式别名/URL 拼接/缓存/四种导出/CLI 参数） |
+| 登录流程端到端 | 14 项（假上游 + 空库） |
+| 登录页浏览器断言 | 16 项 |
+| CLI 端到端 | 31 项（真实 HTTP 调用） |
+| 主界面浏览器断言 | 67 项 |
+| 图片链路 | 240 / 640 / 原图三种尺寸实测可取，代理命中缓存，页面解码成功 |
+| 容器 | 用 GHCR 镜像 + 空数据卷跑通登录与全流程 |
 
 ## 免责声明
 

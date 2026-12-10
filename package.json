@@ -1,6 +1,6 @@
 {
   "name": "qianji-api-frontend-tests",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "钱迹账单服务的前端交互回归测试（playwright-core + 系统 Chrome 无头）",
   "scripts": {
@@ -13,3 +13,4 @@
   "keywords": ["qianji", "testing", "playwright"],
   "license": "MIT"
 }
+

@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.0.0</span>
+      <span class="tag">v4.1.0</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -194,6 +194,7 @@
       <div class="g">接口</div>
       <div id="navEndpoints"></div>
       <div class="g">场景</div>
+      <a class="it" href="#cli"><span class="p">命令行（CLI）</span></a>
       <a class="it" href="#recipes"><span class="p">常见场景与代码</span></a>
       <a class="it" href="#faq"><span class="p">说明与坑</span></a>
       <a class="it" href="#changelog"><span class="p">变更记录</span></a>
@@ -341,6 +342,53 @@ Authorization: Bearer &lt;key&gt;</pre>
     <div class="no-result" id="noResult">没有匹配的接口，换个关键词试试</div>
 
     <!-- ================= 场景 ================= -->
+    <h2 id="cli">命令行（CLI）</h2>
+    <div class="ep"><div class="ep-body">
+      <p class="desc">内置命令行，默认连正在运行的服务（复用已登录状态），所有命令都支持 <code>--json</code>，适合脚本与 AI 调用。</p>
+
+      <div class="lbl"><span class="dot"></span>安装与入口</div>
+      <pre>pip install -r requirements.txt
+python -m qianji_api &lt;命令&gt; [参数]
+
+<span class="c"># 连远程实例</span>
+python -m qianji_api status --base http://192.168.1.10:50011 --api-key &lt;key&gt;</pre>
+
+      <div class="lbl"><span class="dot"></span>常用命令</div>
+      <table>
+        <thead><tr><th style="width:46%">命令</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><code>status</code></td><td>服务与登录状态</td></tr>
+          <tr><td><code>login --email … --password …</code></td><td>登录钱迹账号</td></tr>
+          <tr><td><code>logout</code></td><td>登出并清空本地凭据</td></tr>
+          <tr><td><code>sync [--full]</code></td><td>同步账单</td></tr>
+          <tr><td><code>bills [--month 2026-12] [--type 0] [--limit 20] [--json]</code></td><td>查询账单</td></tr>
+          <tr><td><code>search 外卖</code></td><td>按备注搜索</td></tr>
+          <tr><td><code>stats overview|monthly|insights|categories|trend|weekday</code></td><td>各类统计</td></tr>
+          <tr><td><code>digest --since 2026-12-01</code></td><td>给 AI 的一页摘要</td></tr>
+          <tr><td><code>export --format csv|json|jsonl|md -o 文件</code></td><td>导出</td></tr>
+          <tr><td><code>images &lt;账单ID&gt; [--style origin] [--download]</code></td><td>图片清单 / 下载</td></tr>
+          <tr><td><code>raw &lt;ctrl&gt; &lt;act&gt; [k=v …]</code></td><td>透传上游接口</td></tr>
+          <tr><td><code>serve [--port 50011]</code></td><td>启动本地服务</td></tr>
+        </tbody>
+      </table>
+
+      <div class="lbl"><span class="dot"></span>给 AI 用</div>
+      <pre><span class="c"># 一页摘要（Markdown，直接贴进提示词）</span>
+python -m qianji_api digest --since 2026-12-01
+
+<span class="c"># 机器可读，逐行 JSON</span>
+python -m qianji_api bills --month 2026-12 --json
+python -m qianji_api export --format jsonl --since 2026-12-01 -o 12月.jsonl
+
+<span class="c"># 统计结果一律是 JSON</span>
+python -m qianji_api stats monthly --month 2026-12</pre>
+
+      <div class="note">
+        <b>说明：</b>CLI 默认走 HTTP，所以要先有服务在跑（<code>python -m qianji_api serve</code> 或容器）。
+        只有 <code>serve</code> 是本地模式，不经过 HTTP。
+      </div>
+    </div></div>
+
     <h2 id="recipes">常见场景与代码</h2>
 
     <div class="ep"><div class="ep-body">
@@ -421,6 +469,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
         <li>本服务<b>不提供新建账单与删除账单</b>，只做查询与修改。</li>
         <li>分类<b>按账本隔离</b>：<code>/api/v1/meta</code> 已合并所有账本的分类，直接用它的 <code>category_names</code> 做 ID→名称映射。</li>
         <li>账单 ID 是 19 位整数，按 JSON number 传给前端会丢精度，所以一律字符串。</li>
+        <li><b>图片必须带样式后缀</b>：账单里的 <code>images</code> 是七牛私有桶的 key，直接拼 <code>http://billimg.qianjiapp.com/&lt;key&gt;</code> 会返回 <code>401 download token is necessary</code>。加上 <code>!webpsmall240</code> / <code>!webpmd640</code> / <code>!webporigin</code> 才能访问。用 <code>/api/v1/image/{key}</code> 代理最省事。</li>
         <li>旧版路径（<code>/bills</code>、<code>/summary</code>、<code>/sync</code>、<code>/api/{ctrl}/{act}</code>）仍可用，已标记 deprecated。</li>
         <li>备份恢复会覆盖当前账单库，恢复前服务会自动生成一份安全副本；接口必须显式带 <code>confirm=true</code>。</li>
       </ul>
@@ -431,6 +480,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.1.0</code></td><td>账单凭证图片（三种尺寸 + 代理缓存，解决私有桶 401）；多格式导出（csv/json/jsonl/md）；<code>/digest</code> AI 摘要；CLI 重写为 HTTP 客户端并支持 <code>--json</code>；修复多线程共用 sqlite 连接导致的偶发 500。</td></tr>
           <tr><td><code>v4.0.0</code></td><td>重做前端视觉与三栏导航；补全 API 文档站；新增 insights / 备份恢复；统一错误结构；字段校验收紧。</td></tr>
           <tr><td><code>v3.0.0</code></td><td>dry-run 预览、撤销、审计日志、自动备份、筛选小结、字段裁剪。</td></tr>
           <tr><td><code>v2.0.0</code></td><td>引入 /api/v1 命名空间、统计聚合、批量修改、CSV 导出。</td></tr>
@@ -509,6 +559,10 @@ const E = [
     body:`{"email": "you@example.com", "password": "your-password"}`,
     resp:`{"ok": true, "uid": "220000000000000000000", "user_name": "y", "books": [...]}` },
 
+  { grp:"基础", id:"logout", m:"POST", p:"/api/v1/auth/logout", d:"登出。默认 <b>full=true</b>：清空账号凭据，并清掉本地账单/元数据/审计缓存，避免换账号后看到上一个账号的数据。",
+    params:[["full","bool","否","true（默认）清空全部；false 只清 token"]],
+    resp:`{"ok": true, "logged_in": false, "cleared": "all", "purged": {"bill": 2751, "sync_state": 2, "audit": 3}}` },
+
   /* ---------- 查询 ---------- */
   { grp:"账单查询", id:"bills", m:"GET", p:"/api/v1/bills", d:"主查询接口：多条件筛选 + 排序 + 分页。返回 items 与 total，has_more 可直接用于分页器。",
     params:[
@@ -556,7 +610,31 @@ const E = [
     params:[["bill_id","string","是","路径参数，账单 ID"]],
     resp:`{"ok": true, "item": {"id": "1796000000000000001", "money": 20, "remark": "示例商户C", "...": "其余上游原始字段"}}` },
 
-  /* ---------- 统计 ---------- */
+  { grp:"账单查询", id:"billimages", m:"GET", p:"/api/v1/bills/{bill_id}/images", d:"某条账单的凭证图片清单，一次给出小/中/原图三种直链。<b>踩坑</b>：七牛私有空间裸 key 会 401，URL 必须带 !样式 后缀（本服务已替你拼好）。",
+    params:[["bill_id","string","是","路径参数"],["style","string","否","small / medium / origin，默认 small"]],
+    resp:`{
+  "ok": true,
+  "bill_id": "1754361384856194904",
+  "count": 1,
+  "style": "origin",
+  "items": [{
+    "key": "_6805f110a9204e9cabe5cbb32c4ac3b7",
+    "small":  "http://billimg.qianjiapp.com/_6805f...!webpsmall240",
+    "medium": "http://billimg.qianjiapp.com/_6805f...!webpmd640",
+    "origin": "http://billimg.qianjiapp.com/_6805f...!webporigin"
+  }]
+}` },
+
+  { grp:"账单查询", id:"imageproxy", m:"GET", p:"/api/v1/image/{key}", d:"图片代理：补齐样式后缀、本地缓存，返回真正的图片字节。适合直接放进 <code>&lt;img src&gt;</code>，避免跨域和 401。",
+    params:[["key","string","是","图片 key，来自账单的 images 字段"],["style","string","否","small / medium / origin，默认 small"]],
+    resp:`HTTP 200
+Content-Type: image/webp
+Cache-Control: public, max-age=86400
+X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示本次回源` },
+
+  { grp:"账单查询", id:"imagecache", m:"GET", p:"/api/v1/images/cache", d:"图片缓存状态（文件数、占用字节、TTL）。DELETE 同一路径可清空。",
+    params:[],
+    resp:`{"ok": true, "dir": "/data/image_cache", "files": 12, "bytes": 483920, "ttl_seconds": 604800}` },
   { grp:"统计", id:"overview", m:"GET", p:"/api/v1/stats/overview", d:"总览：本月 / 本年 / 累计收支 + 资产总额 + 缓存情况。首页顶部卡片用它。",
     params:[["refresh","bool","否","true 先同步"]],
     resp:`{
@@ -683,10 +761,42 @@ const E = [
 }` },
 
   /* ---------- 导出 ---------- */
-  { grp:"导出与透传", id:"csv", m:"GET", p:"/api/v1/export/csv", d:"按筛选条件导出 CSV，带 UTF-8 BOM，Excel 直接打开不乱码。筛选参数与 /bills 一致。",
+  { grp:"导出与透传", id:"export", m:"GET", p:"/api/v1/export", d:"按筛选条件导出，支持 <b>csv / json / jsonl / md</b> 四种格式。jsonl 适合流式喂给模型，md 直接是可读报表。筛选参数与 /api/v1/bills 一致。",
+    params:[
+      ["format","enum","否","csv（默认）/ json / jsonl / md"],
+      ["q / since / until / book_id / type / cateid / assetid / tag / min_amount / max_amount","","否","同 /api/v1/bills"],
+      ["order","enum","否","同 /api/v1/bills"],
+      ["limit","int","否","最多导出条数，默认 5000，上限 50000"],
+      ["refresh","bool","否","true 先同步"],
+      ["download","bool","否","true 作为附件下载，false 直接返回文本"]
+    ],
+    resp:`# format=md 的返回示例
+
+# 钱迹账单 2026-12-01 ~ 现在
+
+> 导出时间：2026-12-10 18:39:20+0800　共 3 条
+
+- 支出合计：41.00
+- 收入合计：0.00
+- 净额：-41.00
+
+| 时间 | 类型 | 金额 | 分类 | 资产 | 备注 | 标签 |
+| --- | --- | ---: | --- | --- | --- | --- |
+| 2026-12-10 18:03:26 | 支出 | 20.00 | 发红包 | 微信零钱通 | 小蓝 |  |` },
+
+  { grp:"导出与透传", id:"digest", m:"GET", p:"/api/v1/digest", d:"给 AI 的一页摘要：汇总 + 分类 Top + 最近账单。比拉全量再算省 token得多。",
+    params:[["q / since / until / book_id / type / cateid / assetid / tag / min_amount / max_amount","","否","同 /api/v1/bills"],["limit","int","否","最近几条，1–100，默认 10"],["refresh","bool","否","true 先同步"]],
+    resp:`{
+  "ok": true,
+  "summary": {"count": 41, "expense": 1239.45, "income": 0, "net": -1239.45},
+  "top_categories": [{"cateid": 118735307, "name": "三餐", "amount": 321.18, "count": 19}],
+  "recent": [{"date": "2026-12-10 18:03", "type": "支出", "money": 20, "category": "发红包", "remark": "小蓝"}]
+}` },
+
+  { grp:"导出与透传", id:"csv", m:"GET", p:"/api/v1/export/csv", d:"[兼容] 只导出 CSV。新代码建议用 <code>/api/v1/export?format=csv</code>。",
     params:[["q / since / until / book_id / type / cateid / assetid / tag","","否","同 /api/v1/bills"],["limit","int","否","最多导出条数，默认 5000，上限 50000"]],
-    resp:`时间,类型,金额,分类,资产,备注,账本,标签,账单ID
-2026-12-04 18:15:29,支出,20.00,学习,花呗,示例商户C,小共享账户,,1796000000000000001` },
+    resp:`时间,类型,金额,分类,资产,备注,账本,标签,图片数,账单ID
+2026-12-04 18:15:29,支出,20.00,学习,花呗,示例商户C,小共享账户,0,1796000000000000001` },
 
   { grp:"导出与透传", id:"raw", m:"POST", p:"/api/v1/raw/{ctrl}/{act}", d:"直接调用钱迹上游任意接口（签名与鉴权自动处理）。留给扩展用，例如 asset/list、category/list。",
     params:[["ctrl","string","是","上游控制器，如 asset"],["act","string","是","上游动作，如 list"],["params","object","否","上游参数（body）"]],
@@ -791,3 +901,4 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+

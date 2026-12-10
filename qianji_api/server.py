@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import os
 import threading
@@ -83,7 +84,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.0.0",
+    version="4.1.0",
     lifespan=lifespan,
 )
 
@@ -316,6 +317,89 @@ def bill_detail_v1(bill_id: str):
     return {"ok": True, "item": raw}
 
 
+# ---------------- 图片 ----------------
+
+
+@app.get(
+    f"{V1}/bills/{{bill_id}}/images",
+    tags=["图片"],
+    summary="账单图片清单（三种尺寸直链）",
+    dependencies=[Auth],
+)
+def bill_images(bill_id: str, style: str = Query("small", description="small / medium / origin")):
+    return {"ok": True, **get_service().bill_images(bill_id, style)}
+
+
+@app.get(
+    f"{V1}/image/{{key}}",
+    tags=["图片"],
+    summary="图片代理（带本地缓存，可直接放进 img src）",
+    dependencies=[Auth],
+    response_class=Response,
+)
+def image_proxy(key: str, style: str = Query("small", description="small / medium / origin")):
+    try:
+        data, source = get_service().image_bytes(key, style)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not data:
+        raise HTTPException(status_code=404, detail="图片为空")
+    return Response(
+        content=data,
+        media_type="image/webp",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Image-Source": source,
+        },
+    )
+
+
+@app.get(f"{V1}/images/cache", tags=["图片"], summary="图片缓存状态", dependencies=[Auth])
+def image_cache_stats():
+    return {"ok": True, **get_service().image_cache_stats()}
+
+
+@app.delete(f"{V1}/images/cache", tags=["图片"], summary="清空图片缓存", dependencies=[Auth])
+def image_cache_purge():
+    return {"ok": True, **get_service().purge_image_cache()}
+
+
+@app.get(f"{V1}/digest", tags=["统计"], summary="给 AI 的一页摘要", dependencies=[Auth])
+def digest(
+    q: str | None = Query(None),
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    type: int | None = Query(None),
+    cateid: int | None = Query(None),
+    assetid: int | None = Query(None),
+    tag: str | None = Query(None),
+    min_amount: float | None = Query(None),
+    max_amount: float | None = Query(None),
+    limit: int = Query(10, ge=1, le=100, description="最近 N 条"),
+    refresh: bool = Query(False),
+):
+    return {
+        "ok": True,
+        **get_service().digest(
+            q=q,
+            since=since,
+            until=until,
+            book_id=book_id,
+            bill_type=type,
+            cateid=cateid,
+            assetid=assetid,
+            tag=tag,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            limit=limit,
+            refresh=refresh,
+        ),
+    }
+
+
 # ---------------- v1: 统计 ----------------
 
 
@@ -513,8 +597,117 @@ def backup_restore(name: str, confirm: bool = Query(False, description="必须�
 # ---------------- v1: 导出与透传 ----------------
 
 
-@app.get(f"{V1}/export/csv", tags=["导出"], summary="按筛选条件导出 CSV", dependencies=[Auth])
-def export_csv(
+EXPORT_FORMATS = {
+    "csv": ("text/csv; charset=utf-8", "csv"),
+    "json": ("application/json; charset=utf-8", "json"),
+    "jsonl": ("application/x-ndjson; charset=utf-8", "jsonl"),
+    "md": ("text/markdown; charset=utf-8", "md"),
+}
+
+
+def _export_payload(fmt: str, rows: list[dict[str, Any]], meta: dict[str, Any], title: str) -> str:
+    """把导出行渲染成指定格式。全部返回文本，便于直接落文件或喂给模型。"""
+    if fmt == "json":
+        return json.dumps(
+            {"title": title, "exported_at": _now_iso(), "count": len(rows), "items": rows},
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    if fmt == "jsonl":
+        return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+
+    if fmt == "md":
+        buf = io.StringIO()
+        buf.write(f"# {title}\n\n")
+        buf.write(f"> 导出时间：{_now_iso()}　共 {len(rows)} 条\n\n")
+        total_out = sum(r["money"] for r in rows if r["type"] == 0)
+        total_in = sum(r["money"] for r in rows if r["type"] == 1)
+        buf.write(f"- 支出合计：{total_out:.2f}\n- 收入合计：{total_in:.2f}\n- 净额：{total_in - total_out:.2f}\n\n")
+        buf.write("| 时间 | 类型 | 金额 | 分类 | 资产 | 备注 | 标签 |\n")
+        buf.write("| --- | --- | ---: | --- | --- | --- | --- |\n")
+        for r in rows:
+            remark = (r["remark"] or "").replace("|", "\\|").replace("\n", " ")
+            buf.write(
+                f"| {r['date']} | {r['type_name']} | {r['money']:.2f} | {r['category']} | "
+                f"{r['asset']} | {remark} | {' '.join(r['tags'])} |\n"
+            )
+        return buf.getvalue()
+
+    # csv（默认，带 BOM 让 Excel 正确识别 UTF-8）
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["时间", "类型", "金额", "分类", "资产", "备注", "账本", "标签", "图片数", "账单ID"])
+    for r in rows:
+        writer.writerow(
+            [
+                r["date"],
+                r["type_name"],
+                f"{r['money']:.2f}",
+                r["category"],
+                r["asset"],
+                r["remark"],
+                r["book"],
+                " ".join(r["tags"]),
+                len(r["images"]),
+                r["id"],
+            ]
+        )
+    return buf.getvalue()
+
+
+@app.get(
+    f"{V1}/export",
+    tags=["导出"],
+    summary="按筛选条件导出（csv / json / jsonl / md）",
+    dependencies=[Auth],
+)
+def export_bills(
+    format: str = Query("csv", pattern="^(csv|json|jsonl|md)$", description="导出格式"),
+    q: str | None = Query(None),
+    since: str | None = Query(None),
+    until: str | None = Query(None),
+    book_id: int | None = Query(None),
+    type: int | None = Query(None),
+    cateid: int | None = Query(None),
+    assetid: int | None = Query(None),
+    tag: str | None = Query(None),
+    min_amount: float | None = Query(None),
+    max_amount: float | None = Query(None),
+    order: str = Query("time_desc", pattern="^(time_desc|time_asc|amount_desc|amount_asc|updated_desc)$"),
+    limit: int = Query(5000, ge=1, le=50000),
+    refresh: bool = Query(False),
+    download: bool = Query(False, description="true 时作为附件下载，false 直接返回文本"),
+):
+    svc = get_service()
+    rows = svc.export_rows(
+        q=q,
+        since=since,
+        until=until,
+        book_id=book_id,
+        bill_type=type,
+        cateid=cateid,
+        assetid=assetid,
+        tag=tag,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        order=order,
+        limit=limit,
+        refresh=refresh,
+    )
+    title = _export_title(since, until)
+    body = _export_payload(format, rows, svc.meta(), title)
+    media_type, ext = EXPORT_FORMATS[format]
+    headers = {}
+    if download:
+        fname = f"qianji-bills-{_stamp()}.{ext}"
+        headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    return Response(content=body, media_type=media_type, headers=headers)
+
+
+@app.get(f"{V1}/export/csv", tags=["导出"], summary="[兼容] 导出 CSV", dependencies=[Auth], deprecated=True)
+def export_csv_legacy(
     q: str | None = Query(None),
     since: str | None = Query(None),
     until: str | None = Query(None),
@@ -525,50 +718,30 @@ def export_csv(
     tag: str | None = Query(None),
     limit: int = Query(5000, ge=1, le=50000),
 ):
-    svc = get_service()
-    result = svc.list_bills(
-        q=q,
-        since=since,
-        until=until,
-        book_id=book_id,
-        bill_type=type,
-        cateid=cateid,
-        assetid=assetid,
-        tag=tag,
-        limit=limit,
-        offset=0,
-        order="time_desc",
+    rows = get_service().export_rows(
+        q=q, since=since, until=until, book_id=book_id, bill_type=type,
+        cateid=cateid, assetid=assetid, tag=tag, limit=limit,
     )
-    meta = svc.meta()
-    cat_names = meta.get("category_names") or {}
-    asset_names = meta.get("asset_names") or {}
-    book_names = {str(b.get("bookid")): b.get("name") for b in meta.get("books") or []}
-
-    buf = io.StringIO()
-    buf.write("\ufeff")  # 让 Excel 正确识别 UTF-8
-    writer = csv.writer(buf)
-    writer.writerow(["时间", "类型", "金额", "分类", "资产", "备注", "账本", "标签", "账单ID"])
-    for b in result["items"]:
-        extra = b.get("extra") if isinstance(b.get("extra"), dict) else {}
-        tags = extra.get("tags") if isinstance(extra.get("tags"), list) else []
-        writer.writerow(
-            [
-                _fmt_time(b.get("time")),
-                _type_label(b.get("type")),
-                b.get("money"),
-                cat_names.get(str(b.get("cateid")), b.get("cateid")),
-                asset_names.get(str(b.get("assetid")), b.get("assetid")),
-                b.get("remark") or "",
-                book_names.get(str(b.get("bookid")), b.get("bookid")),
-                " ".join(str(t) for t in tags),
-                b.get("id"),
-            ]
-        )
+    body = _export_payload("csv", rows, get_service().meta(), _export_title(since, until))
     return Response(
-        content=buf.getvalue(),
+        content=body,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="qianji-bills.csv"'},
     )
+
+
+def _stamp() -> str:
+    return datetime.now(CN_TZ).strftime("%Y%m%d-%H%M%S")
+
+
+def _now_iso() -> str:
+    return datetime.now(CN_TZ).strftime("%Y-%m-%d %H:%M:%S%z")
+
+
+def _export_title(since: Any, until: Any) -> str:
+    if since or until:
+        return f"钱迹账单 {since or '最早'} ~ {until or '现在'}"
+    return "钱迹账单（全部）"
 
 
 @app.post(f"{V1}/raw/{{ctrl}}/{{act}}", tags=["透传"], summary="调用任意上游接口", dependencies=[Auth])
@@ -675,4 +848,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 

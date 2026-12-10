@@ -31,6 +31,7 @@ BILLS = [
         "createtime": now - 3600,
         "status": 1,
         "remark": "测试午餐",
+        "images": ["_mockimage0001"],
         "extra": {"tags": ["测试"]},
     }
 ]
@@ -132,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"mock upstream on http://127.0.0.1:{PORT}  token={TOKEN[:12]}…", flush=True)
+    import sys
+
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"mock upstream on http://127.0.0.1:{port}  token={TOKEN[:12]}…", flush=True)
     srv.serve_forever()

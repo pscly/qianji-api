@@ -27,6 +27,7 @@ from .analytics import (
     summarize,
     weekday_profile,
 )
+from . import images
 from .client import AuthError, QianjiClient, QianjiError
 from .sign import hash_password
 from .store import Store
@@ -70,6 +71,7 @@ class QianjiService:
         self.cache_ttl = cache_ttl
         self.base_url = base_url
         self.backup_dir = backup_dir or str(Path(db_path).parent / "backups")
+        self.image_cache = images.ImageCache(Path(db_path).parent / "image_cache")
         self._client: QianjiClient | None = None
         # 服务是多线程的：同步/元数据都要串行化，避免重复拉取与写冲突
         self._meta_lock = threading.Lock()
@@ -385,10 +387,11 @@ class QianjiService:
             "category_names": {str(c.get("id")): c.get("name") for c in categories},
             "asset_names": {str(a.get("id")): a.get("name") for a in assets},
             "base_currency": "CNY",
-            # 账单图片：images 里存的是 key，URL 规则未从上游文档确认，
-            # 这里给 host + 模板，前端按模板拼，改规则不用改代码。
-            "bill_image_host": "http://billimg.qianjiapp.com/",
-            "bill_image_template": "{host}{key}",
+            # 账单图片：七牛私有空间，裸 key 会 401；必须带图片样式后缀才能公开访问。
+            # 三个样式名来自客户端 app.so 常量（见 images.py 顶部说明）。
+            "bill_image_host": images.DEFAULT_HOST,
+            "bill_image_template": "{host}{key}!{style}",
+            "bill_image_styles": dict(images.STYLES),
             "cached_total": self.store.count_bills(),
         }
         self.store.kv_set("meta_cache", json.dumps(data, ensure_ascii=False))
@@ -756,6 +759,133 @@ class QianjiService:
         top = group_by_category(rows, names)[:5]
         result["top_categories"] = top
         return result
+
+    # ---------- 图片 ----------
+
+    def bill_images(self, bill_id: str, style: str = "small") -> dict[str, Any]:
+        """某条账单的图片清单（含三种尺寸的直链）。"""
+        alias, _ = images.normalize_style(style)
+        raw = self.store.get_raw(bill_id)
+        if raw is None:
+            self.refresh_if_stale()
+            raw = self.store.get_raw(bill_id)
+        if raw is None:
+            raise LookupError(f"账单 {bill_id} 不存在")
+
+        items = images.images_for(raw, self.meta().get("bill_image_host") or images.DEFAULT_HOST)
+        return {
+            "bill_id": str(bill_id),
+            "count": len(items),
+            "style": alias,
+            "items": items,
+            "note": "裸 key 会 401；直链必须带 !样式 后缀，本服务已替你拼好"
+            if items
+            else "这条账单没有图片",
+        }
+
+    def image_bytes(self, key: str, style: str = "small") -> tuple[bytes, str]:
+        """取图片字节。优先本地缓存，未命中才回源，成功后写缓存。"""
+        alias, _ = images.normalize_style(style)
+        cached = self.image_cache.get(key, alias)
+        if cached:
+            return cached[0], "cache"
+        url = images.build_url(key, alias)
+        data = images.fetch(url)
+        if data:
+            self.image_cache.put(key, alias, data)
+        return data, "network"
+
+    def image_cache_stats(self) -> dict[str, Any]:
+        return self.image_cache.stats()
+
+    def purge_image_cache(self) -> dict[str, Any]:
+        return {"purged": self.image_cache.purge()}
+
+    # ---------- 导出 ----------
+
+    EXPORT_FIELDS = (
+        "time", "date", "type", "type_name", "money", "category", "asset", "book",
+        "remark", "tags", "images", "id", "cateid", "assetid", "bookid",
+    )
+
+    def export_rows(self, **filters: Any) -> list[dict[str, Any]]:
+        """把账单转成适合导出/喂给 AI 的扁平结构（ID 换成名字、时间带可读格式）。"""
+        refresh = bool(filters.pop("refresh", False))
+        limit = int(filters.pop("limit", 5000))
+        offset = int(filters.pop("offset", 0))
+        order = str(filters.pop("order", "time_desc") or "time_desc")
+        for k in ("since", "until"):
+            if filters.get(k) is not None:
+                filters[k] = _parse_ts(filters[k], end_of_day=(k == "until"))
+
+        self.refresh_if_stale(force=refresh)
+        rows = self.store.query_bills(**filters, limit=limit, offset=offset, order=order)
+
+        meta = self.meta()
+        cat_names = meta.get("category_names") or {}
+        asset_names = meta.get("asset_names") or {}
+        book_names = {str(b.get("bookid")): b.get("name") for b in meta.get("books") or []}
+
+        out: list[dict[str, Any]] = []
+        for b in rows:
+            ts = _as_int(b.get("time") or b.get("createtime"))
+            extra = b.get("extra") if isinstance(b.get("extra"), dict) else {}
+            tag_list = extra.get("tags") if isinstance(extra.get("tags"), list) else []
+            imgs = b.get("images") if isinstance(b.get("images"), list) else []
+            tcode = _as_int(b.get("type"))
+            out.append(
+                {
+                    "id": str(b.get("id")),
+                    "time": ts,
+                    "date": datetime.fromtimestamp(ts, CN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                    "type": tcode,
+                    "type_name": TYPE_LABELS_CN.get(tcode, f"类型{tcode}"),
+                    "money": _as_float(b.get("money")),
+                    "category": cat_names.get(str(b.get("cateid")), str(b.get("cateid"))),
+                    "asset": asset_names.get(str(b.get("assetid")), str(b.get("assetid"))),
+                    "book": book_names.get(str(b.get("bookid")), str(b.get("bookid"))),
+                    "remark": b.get("remark") or "",
+                    "tags": [str(t) for t in tag_list],
+                    "images": [str(i) for i in imgs],
+                    "cateid": _as_int(b.get("cateid")),
+                    "assetid": _as_int(b.get("assetid")),
+                    "bookid": _as_int(b.get("bookid")),
+                }
+            )
+        return out
+
+    def digest(self, **filters: Any) -> dict[str, Any]:
+        """给 AI 用的一页摘要：筛选范围 + 汇总 + 分类 Top + 最近的账单。"""
+        refresh = bool(filters.pop("refresh", False))
+        limit = int(filters.pop("limit", 10))
+        for k in ("since", "until"):
+            if filters.get(k) is not None:
+                filters[k] = _parse_ts(filters[k], end_of_day=(k == "until"))
+
+        self.refresh_if_stale(force=refresh)
+        rows = self.store.all_filtered(**filters)
+        summary = summarize(rows)
+        meta = self.meta()
+        names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
+        top = group_by_category(rows, names)[:8]
+        recent = sorted(rows, key=lambda b: _as_int(b.get("time") or 0), reverse=True)[:limit]
+
+        cat_names = meta.get("category_names") or {}
+        asset_names = meta.get("asset_names") or {}
+        brief = []
+        for b in recent:
+            ts = _as_int(b.get("time") or b.get("createtime"))
+            brief.append(
+                {
+                    "date": datetime.fromtimestamp(ts, CN_TZ).strftime("%Y-%m-%d %H:%M"),
+                    "type": TYPE_LABELS_CN.get(_as_int(b.get("type")), "其他"),
+                    "money": _as_float(b.get("money")),
+                    "category": cat_names.get(str(b.get("cateid")), ""),
+                    "asset": asset_names.get(str(b.get("assetid")), ""),
+                    "remark": b.get("remark") or "",
+                }
+            )
+        return {"summary": summary, "top_categories": top, "recent": brief}
 
     # ---------- 备份 ----------
 

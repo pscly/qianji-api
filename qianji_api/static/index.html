@@ -301,8 +301,25 @@
   .kv-table{width:100%; border-collapse:collapse; font-size:12.5px}
   .kv-table td{padding:7px 8px; border-bottom:1px solid var(--line-2); white-space:normal; word-break:break-all; vertical-align:top}
   .kv-table td:first-child{color:var(--muted); width:104px; white-space:nowrap; font-weight:500}
-  .imgs{display:flex; gap:9px; flex-wrap:wrap; margin-top:9px}
-  .imgs img{width:92px; height:92px; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:var(--chip)}
+  .imgs{display:flex; gap:10px; flex-wrap:wrap; margin-top:9px}
+  .imgs a{position:relative; display:block; line-height:0; border-radius:10px; overflow:hidden;
+    border:1px solid var(--line); background:var(--chip); width:160px; height:160px; cursor:zoom-in}
+  .imgs a:hover{border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft)}
+  .imgs img{width:100%; height:100%; object-fit:contain; display:block}
+  .imgs a.broken::after{content:"加载失败"; position:absolute; inset:0; display:grid; place-items:center; font-size:11px; color:var(--muted)}
+  .imgbadge{display:inline-block; margin-right:6px; font-size:10.5px; color:var(--brand);
+    background:var(--brand-soft); border-radius:5px; padding:0 5px; vertical-align:1px; font-variant-numeric:tabular-nums}
+
+  /* 大图预览 */
+  #lightbox{position:fixed; inset:0; z-index:120; display:none; align-items:center; justify-content:center;
+    background:rgba(8,10,14,.9); padding:24px 24px 60px; cursor:zoom-out}
+  #lightbox.show{display:flex; animation:fade .16s}
+  #lightbox img{max-width:100%; max-height:100%; object-fit:contain; border-radius:8px; box-shadow:0 24px 80px rgba(0,0,0,.6)}
+  #lightbox .cap{position:absolute; left:50%; bottom:16px; transform:translateX(-50%); color:#c9d1dc;
+    font-size:12px; background:rgba(0,0,0,.45); padding:6px 14px; border-radius:99px; white-space:nowrap}
+  #lightbox .x{position:absolute; top:18px; right:22px; background:none; border:none; color:#fff;
+    font-size:28px; line-height:1; cursor:pointer; opacity:.75}
+  #lightbox .x:hover{opacity:1}
   .section-label{font-size:11px; color:var(--muted); margin:20px 0 8px; text-transform:uppercase; letter-spacing:.7px; font-weight:650}
 
   /* 弹窗 */
@@ -664,6 +681,11 @@
 </div>
 
 <div id="drawer-root"><div id="drawer-mask"></div><aside class="drawer" id="drawer"></aside></div>
+<div id="lightbox">
+  <button class="x" id="lbClose">×</button>
+  <img id="lbImg" alt="凭证大图">
+  <div class="cap" id="lbCap"></div>
+</div>
 <div id="modal-root"><div class="mask" id="mask"></div><div class="dialog" id="dialog"></div></div>
 <div id="toast"></div>
 
@@ -913,8 +935,27 @@ function confirmDialog(title, text, okText, danger){
 function closeDrawer(){ $("drawer-root").classList.remove("show"); $("drawer").innerHTML = ""; $("drawer-mask").onclick = null; }
 $("drawer-mask").onclick = closeDrawer;
 
+/* ---------- 大图预览 ---------- */
+function openLightbox(src, caption){
+  $("lbImg").src = src;
+  $("lbCap").textContent = caption || "";
+  $("lightbox").classList.add("show");
+}
+function closeLightbox(){
+  $("lightbox").classList.remove("show");
+  $("lbImg").src = "";
+}
+$("lightbox").onclick = (ev) => { if (ev.target.id !== "lbImg") closeLightbox(); };
+$("lbClose").onclick = closeLightbox;
+
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape"){ closeModal(); closeDrawer(); return; }
+  if (e.key === "Escape"){
+    // 只关最上面一层：大图 > 弹窗 > 抽屉
+    if ($("lightbox").classList.contains("show")){ closeLightbox(); return; }
+    if ($("modal-root").classList.contains("show")){ closeModal(); return; }
+    closeDrawer();
+    return;
+  }
   const tag = (e.target.tagName || "").toLowerCase();
   const typing = tag === "input" || tag === "select" || tag === "textarea";
   if (e.key === "/" && !typing){ e.preventDefault(); switchPage("bills"); $("fQ").focus(); }
@@ -975,9 +1016,9 @@ async function openDetail(id){
     const extra = b.extra && typeof b.extra === "object" ? b.extra : {};
     const tags = Array.isArray(extra.tags) ? extra.tags : [];
     const images = Array.isArray(b.images) ? b.images : [];
-    const tpl = meta.bill_image_template || "{host}{key}";
-    const host = meta.bill_image_host || "";
-    const imgUrls = images.map((k) => tpl.replace("{host}", host).replace("{key}", k));
+    // 走本服务代理：私有七牛空间裸 key 会 401，代理会补 !样式 并缓存到本地
+    const thumbUrls = images.map((k) => `/api/v1/image/${encodeURIComponent(k)}?style=medium`);
+    const fullUrls = images.map((k) => `/api/v1/image/${encodeURIComponent(k)}?style=origin`);
 
     let auditHtml = "";
     try {
@@ -1004,8 +1045,8 @@ async function openDetail(id){
         <tr><td>账单 ID</td><td>${esc(b.id)} <button class="linkbtn" id="drCopy">复制</button></td></tr>
         <tr><td>原文字段</td><td><details><summary style="cursor:pointer;color:var(--brand)">展开</summary><pre style="white-space:pre-wrap;font-size:11.5px;margin:8px 0 0;background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--line)">${esc(JSON.stringify(b, null, 2))}</pre></details></td></tr>
       </table>
-      ${images.length ? `<div class="section-label">凭证图片（URL 规则未验证，可能打不开）</div>
-        <div class="imgs">${imgUrls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="凭证" loading="lazy"></a>`).join("")}</div>` : ""}
+      ${images.length ? `<div class="section-label">凭证图片（${images.length} 张，点击看大图）</div>
+        <div class="imgs">${thumbUrls.map((u, i) => `<a data-full="${esc(fullUrls[i])}" title="点击查看大图"><img src="${esc(u)}" alt="凭证 ${i + 1}" loading="lazy" onerror="this.parentNode.classList.add('broken')"></a>`).join("")}</div>` : ""}
       ${auditHtml}
       <div class="section-label">操作</div>
       <div style="display:flex;gap:9px;flex-wrap:wrap">
@@ -1014,6 +1055,9 @@ async function openDetail(id){
       </div>`;
 
     $("drClose").onclick = closeDrawer;
+    $("drawer").querySelectorAll(".imgs a[data-full]").forEach((a, i) => {
+      a.onclick = () => openLightbox(a.dataset.full, `凭证 ${i + 1} / ${images.length}`);
+    });
     $("drCopy").onclick = async () => {
       try { await navigator.clipboard.writeText(String(b.id)); toast("已复制账单 ID", "ok"); }
       catch (e) { toast("复制失败，请手动选择", "err"); }
@@ -1114,6 +1158,7 @@ function renderRows(){
       const sign = t === 0 ? "-" : t === 1 ? "+" : "";
       const extra = b.extra && typeof b.extra === "object" ? b.extra : {};
       const tags = Array.isArray(extra.tags) ? extra.tags : [];
+      const imgN = Array.isArray(b.images) ? b.images.length : 0;
       const picked = state.selected.has(String(b.id));
       return `<tr data-id="${esc(b.id)}" class="${picked ? "picked" : ""}">
         <td class="chk"><input type="checkbox" data-pick="${esc(b.id)}" ${picked ? "checked" : ""} aria-label="选择"></td>
@@ -1122,7 +1167,7 @@ function renderRows(){
         <td data-label="金额" class="num ${cls}">${sign}${esc(money(b.money))}</td>
         <td data-label="分类">${esc(nm(catNames, b.cateid))}</td>
         <td data-label="资产">${esc(nm(assetNames, b.assetid))}</td>
-        <td data-label="备注" class="remark" title="${esc(b.remark || "")}">${esc(b.remark || "")}</td>
+        <td data-label="备注" class="remark" title="${esc(b.remark || "")}">${imgN ? `<span class="imgbadge" title="有 ${imgN} 张凭证图片">📷${imgN}</span>` : ""}${esc(b.remark || "")}</td>
         <td data-label="标签">${tags.map((x) => `<span class="tagpill">${esc(x)}</span>`).join("")}</td>
         <td data-label="账本">${esc(nm(bookNames, b.bookid))}</td>
         <td data-label="操作" style="text-align:right">
