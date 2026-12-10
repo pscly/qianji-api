@@ -196,6 +196,8 @@ GET    /api/v1/export              导出（csv / json / jsonl / md）
 GET    /api/v1/export/csv          [兼容] 只导出 CSV
 POST   /api/v1/auth/session        用访问密钥换 HttpOnly Cookie（浏览器取图用）
 DELETE /api/v1/auth/session        清除该 Cookie
+POST   /api/v1/import/local        从本机客户端库离线导入
+POST   /api/v1/backup              立即备份；GET 列备份；POST /{name}/restore 恢复
 POST   /api/v1/raw/{ctrl}/{act}    透传任意上游接口
 
 POST   /api/v1/backup              立即备份
@@ -226,6 +228,8 @@ python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
 python -m qianji_api export --format jsonl -o all.jsonl
 python -m qianji_api images <账单ID> --style origin --download
 python -m qianji_api sync
+python -m qianji_api import-local                  # 从本机客户端库离线导入
+python -m qianji_api backup --list                 # 备份列表（不带 --list 就是立即备份）
 python -m qianji_api serve --port 50011
 ```
 
@@ -265,6 +269,8 @@ python -m pytest tests/test_images_export.py -q                                 
 python tests/test_login_flow.py
 # CLI 端到端：假上游 + 真实 HTTP 调用
 python tests/test_cli_flow.py
+# 写入链路端到端：dry-run / 提交 / 撤销 / 审计 / 批量 + 浏览器编辑保存
+python tests/test_modify_flow.py
 
 # 前端交互断言（需要服务在跑，用系统 Chrome 无头）
 npm i playwright-core
@@ -300,6 +306,7 @@ qianji_api/
 | 登录流程端到端 | 15 项（假上游 + 空库） |
 | 登录页浏览器断言 | 16 项 |
 | CLI 端到端 | 31 项（真实 HTTP 调用） |
+| **写入链路端到端** | **24 项**：dry-run 不落库、提交回读生效、`status=2` 校验、撤销、审计、批量、字段校验；其中 15 项是浏览器里真实点「编辑→预览→保存→撤销」 |
 | 主界面浏览器断言 | 67 项 |
 | 图片链路 | 240 / 640 / 原图三种尺寸实测可取，代理命中缓存，页面解码成功 |
 | 访问密钥下的图片 | 浏览器实测：请求经 Cookie 通过鉴权（不再 401） |

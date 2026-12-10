@@ -945,11 +945,12 @@ applyTheme(localStorage.getItem("qj-theme") || "auto");
 /* ---------- 弹窗 / 抽屉 ---------- */
 function closeModal(){ $("modal-root").classList.remove("show"); $("dialog").innerHTML = ""; $("mask").onclick = null; }
 function openModal(html){ $("dialog").innerHTML = html; $("modal-root").classList.add("show"); }
-function confirmDialog(title, text, okText, danger){
+function confirmDialog(title, text, okText, danger, extraHtml){
   return new Promise((resolve) => {
     openModal(`
       <h3>${esc(title)}</h3>
-      <div class="hint">${esc(text)}</div>
+      ${text ? `<div class="hint">${esc(text)}</div>` : ""}
+      ${extraHtml || ""}
       <div class="actions">
         <button class="btn" id="dlgCancel">取消</button>
         <button class="btn ${danger ? "danger" : "primary"}" id="dlgOk">${esc(okText || "确定")}</button>
@@ -958,6 +959,37 @@ function confirmDialog(title, text, okText, danger){
     $("mask").onclick = () => { closeModal(); resolve(false); };
     $("dlgOk").onclick = () => { closeModal(); resolve(true); };
   });
+}
+
+const DIFF_LABELS = {
+  money: "金额", type: "类型", cateid: "分类", assetid: "资产", bookid: "账本",
+  time: "时间", remark: "备注", extra: "标签", images: "图片",
+  fromid: "转出资产", targetid: "转入资产",
+};
+
+/** 把 before/after 渲染成中文差异块。必须在弹窗显示前就放进去，否则确认时看不到。 */
+function diffRowsHtml(before, after){
+  if (!before || !after) return "";
+  const rows = [];
+  Object.keys(DIFF_LABELS).forEach((k) => {
+    let b = before[k], a = after[k];
+    if (k === "extra"){
+      b = (before.extra && before.extra.tags) || [];
+      a = (after.extra && after.extra.tags) || [];
+    }
+    if (JSON.stringify(b) === JSON.stringify(a)) return;
+    if ((k === "fromid" || k === "targetid") &&
+        (b === null || b === undefined || b === -1) &&
+        (a === null || a === undefined || a === -1)) return;
+    const fmt = (v) => {
+      if (k === "money") return money(v);
+      if (k === "type") return typeLabel(v);
+      if (k === "time") return tsText(v);
+      return typeof v === "string" ? v : JSON.stringify(v);
+    };
+    rows.push(`<div><span class="k">${esc(DIFF_LABELS[k])}</span>　<span class="o">${esc(fmt(b))}</span> → <span class="n">${esc(fmt(a))}</span></div>`);
+  });
+  return rows.length ? `<div class="diffbox">${rows.join("")}</div>` : "";
 }
 function closeDrawer(){ $("drawer-root").classList.remove("show"); $("drawer").innerHTML = ""; $("drawer-mask").onclick = null; }
 $("drawer-mask").onclick = closeDrawer;
@@ -1102,7 +1134,14 @@ async function undoBill(id){
   let preview;
   try { preview = await api(`/api/v1/bills/${encodeURIComponent(id)}/undo?dry_run=true`, { method: "POST" }); }
   catch (e) { toast("无法撤销：" + e.message, "err"); return; }
-  const ok = await confirmDialog("撤销这笔账单的上一次修改？", diffText(preview.before, preview.after), "确认撤销", true);
+  const undoDiff = diffRowsHtml(preview.before, preview.after);
+  const ok = await confirmDialog(
+    "撤销这笔账单的上一次修改？",
+    undoDiff ? "会改回下面这些字段：" : "没有可回滚的差异。",
+    "确认撤销",
+    true,
+    undoDiff,
+  );
   if (!ok) return;
   try {
     await api(`/api/v1/bills/${encodeURIComponent(id)}/undo`, { method: "POST" });
@@ -1546,7 +1585,10 @@ function buildPatch(bill){
   const timeVal = $("eTime").value;
   if (timeVal){
     const newTs = Math.floor(new Date(timeVal).getTime() / 1000);
-    if (newTs !== Number(bill.time)) patch.bill_time = newTs;
+    const oldTs = Number(bill.time);
+    // 输入框只到分钟，秒会被截断；不按分钟粒度比较的话，
+    // 只改备注也会顺带把时间改掉最多 59 秒
+    if (!Number.isFinite(oldTs) || Math.abs(newTs - oldTs) >= 60) patch.bill_time = newTs;
   }
   const extra = bill.extra && typeof bill.extra === "object" ? bill.extra : {};
   const oldTags = Array.isArray(extra.tags) ? extra.tags.map(String) : [];
@@ -1566,18 +1608,14 @@ async function saveEdit(bill){
     });
   } catch (e) { toast("预览失败：" + e.message, "err"); return; }
 
-  const sem = { money:"金额", type:"类型", cateid:"分类", assetid:"资产", bookid:"账本", time:"时间", remark:"备注", extra:"标签", images:"图片" };
-  const diffRows = Object.entries(preview.diff || {}).map(([k, v]) => {
-    const b = k === "extra" ? JSON.stringify((v.before || {}).tags || []) : JSON.stringify(v.before);
-    const a = k === "extra" ? JSON.stringify((v.after || {}).tags || []) : JSON.stringify(v.after);
-    return `<div><span class="k">${esc(sem[k] || k)}</span>　<span class="o">${esc(b)}</span> → <span class="n">${esc(a)}</span></div>`;
-  }).join("");
+  const diffHtml = diffRowsHtml(preview.before, preview.after);
   const ok = await confirmDialog(
     "确认修改这笔账单？",
-    diffRows ? "" : "（无字段变化）",
+    diffHtml ? "" : "（没有字段发生变化）",
     "确认保存",
+    false,
+    diffHtml,
   );
-  if (diffRows){ $("dialog").insertAdjacentHTML("beforeend", `<div class="diffbox">${diffRows}</div>`); }
   if (!ok) return;
 
   try {

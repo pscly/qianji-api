@@ -93,7 +93,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.1.1",
+    version="4.1.2",
     lifespan=lifespan,
 )
 
@@ -150,11 +150,22 @@ class BillPatch(BaseModel):
     book_id: int | None = Field(None, description="账本 ID")
     bill_time: str | int | None = Field(None, description="账单时间：YYYY-MM-DD / YYYY-MM-DD HH:MM:SS / 秒级时间戳")
     tags: list[str] | None = Field(None, max_length=20, description="标签名称列表（最多 20 个），传 [] 清空")
+    # 也允许放在 body 里（和批量接口一致），会被单独拎出来，不会当成账单字段
+    dry_run: bool | None = Field(None, description="true 只预览不提交；等价于 ?dry_run=true")
 
 
 class BatchBody(BaseModel):
+    """批量修改体。
+
+    extra="forbid"：写错字段名要报错，不能被静默忽略——
+    否则 {"ids": […], "patch": {…}, "dry_run": true} 这种写法会直接真改数据。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
     ids: list[str] = Field(..., description="账单 ID 列表，字符串形式，最多 200 条")
     patch: BillPatch
+    dry_run: bool | None = Field(None, description="true 只预览不提交；等价于 ?dry_run=true")
 
 
 class RawBody(BaseModel):
@@ -599,9 +610,10 @@ def patch_bill(
     dry_run: bool = Query(False, description="true 只返回改完会变成什么，不提交上游"),
 ):
     patch = body.model_dump(exclude_unset=True, exclude_none=True)
+    body_dry = bool(patch.pop("dry_run", None))
     if not patch:
         raise HTTPException(status_code=400, detail="没有提供任何可改字段")
-    return {"ok": True, **get_service().update_bill(bill_id, patch, dry_run=dry_run)}
+    return {"ok": True, **get_service().update_bill(bill_id, patch, dry_run=dry_run or body_dry)}
 
 
 @app.post(f"{V1}/bills/batch", tags=["账单修改"], summary="批量修改（同一组字段）", dependencies=[Auth])
@@ -610,9 +622,11 @@ def batch_patch(
     dry_run: bool = Query(False, description="true 只预览不提交"),
 ):
     patch = body.patch.model_dump(exclude_unset=True, exclude_none=True)
+    patch_dry = bool(patch.pop("dry_run", None))   # patch 里混进来的 dry_run 不算要改的字段
     if not patch:
         raise HTTPException(status_code=400, detail="没有提供任何可改字段")
-    return {"ok": True, **get_service().batch_update(body.ids, patch, dry_run=dry_run)}
+    use_dry = dry_run or body.dry_run or patch_dry
+    return {"ok": True, **get_service().batch_update(body.ids, patch, dry_run=use_dry)}
 
 
 @app.post(
@@ -635,6 +649,17 @@ def audit_log(
 
 
 # ---------------- v1: 运维 ----------------
+
+
+@app.post(f"{V1}/import/local", tags=["运维"], summary="从本机客户端库离线导入账单", dependencies=[Auth])
+def import_local(path: str | None = Query(None, description="客户端 sqlite 路径，缺省用 QIANJI_CLIENT_DB 或系统默认位置")):
+    """没有在线登录时也能把历史账单灌进来（只读到客户端上次同步的快照）。"""
+    try:
+        return {"ok": True, **get_service().import_local(path)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post(f"{V1}/backup", tags=["运维"], summary="立即备份账单库", dependencies=[Auth])
@@ -921,6 +946,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 

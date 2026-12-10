@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.1.1</span>
+      <span class="tag">v4.1.2</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -361,6 +361,8 @@ python -m qianji_api status --base http://192.168.1.10:50011 --api-key &lt;key&g
           <tr><td><code>login --email … --password …</code></td><td>登录钱迹账号</td></tr>
           <tr><td><code>logout</code></td><td>登出并清空本地凭据</td></tr>
           <tr><td><code>sync [--full]</code></td><td>同步账单</td></tr>
+          <tr><td><code>import-local [--path …]</code></td><td>从本机客户端库离线导入</td></tr>
+          <tr><td><code>backup [--list]</code></td><td>立即备份 / 看备份列表</td></tr>
           <tr><td><code>bills [--month 2026-12] [--type 0] [--limit 20] [--json]</code></td><td>查询账单</td></tr>
           <tr><td><code>search 外卖</code></td><td>按备注搜索</td></tr>
           <tr><td><code>stats overview|monthly|insights|categories|trend|weekday</code></td><td>各类统计</td></tr>
@@ -480,6 +482,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.1.2</code></td><td>修：批量修改把 <code>dry_run</code> 写在 body 里会被静默忽略（等于直接真改），现在 body/query 都认且未知字段报错；单笔修改确认框里看不到差异（差异是点完确认才插入的），改为确认前一并展示中文差异；编辑弹窗只改备注会顺带把时间改掉最多 59 秒；差异里时间显示为裸时间戳。新增 <code>/api/v1/import/local</code> 与 <code>import-local</code>/<code>backup</code> CLI。</td></tr>
           <tr><td><code>v4.1.1</code></td><td>修：设了访问密钥后浏览器取图 401（新增 Cookie 会话通道）；图片 key 形态校验、上游 404 正确映射；图片缓存加上限与淘汰；导出被 limit 截断时给出提示；网页导出支持选格式；CLI 图片下载改到 ./qianji-images；清理死代码。</td></tr>
           <tr><td><code>v4.1.0</code></td><td>账单凭证图片（三种尺寸 + 代理缓存，解决私有桶 401）；多格式导出（csv/json/jsonl/md）；<code>/digest</code> AI 摘要；CLI 重写为 HTTP 客户端并支持 <code>--json</code>；修复多线程共用 sqlite 连接导致的偶发 500。</td></tr>
           <tr><td><code>v4.0.0</code></td><td>重做前端视觉与三栏导航；补全 API 文档站；新增 insights / 备份恢复；统一错误结构；字段校验收紧。</td></tr>
@@ -766,6 +769,15 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
 }` },
 
   /* ---------- 导出 ---------- */
+  { grp:"运维", id:"importlocal", m:"POST", p:"/api/v1/import/local", d:"从本机钱迹客户端的 sqlite 离线导入历史账单。没有在线登录时也能先有数据看；读的是客户端<b>上次同步的快照</b>，要最新数据仍要走在线同步。",
+    params:[["path","string","否","客户端 sqlite 路径；缺省用 QIANJI_CLIENT_DB 或系统默认位置"]],
+    resp:`{"ok": true, "source": "…/qianjiapp.db", "read": 2755, "written": 2755,
+ "note": "这是客户端上次同步的快照；要最新数据请先登录再做一次同步"}` },
+
+  { grp:"运维", id:"backup", m:"POST", p:"/api/v1/backup", d:"立即备份账单库。GET 同一路径列出已有备份，POST /api/v1/backup/{name}/restore?confirm=true 恢复。",
+    params:[],
+    resp:`{"ok": true, "name": "qianji-20261210-211500-123.db", "size": 204800}` },
+
   { grp:"导出与透传", id:"export", m:"GET", p:"/api/v1/export", d:"按筛选条件导出，支持 <b>csv / json / jsonl / md</b> 四种格式。jsonl 适合流式喂给模型，md 直接是可读报表。筛选参数与 /api/v1/bills 一致。<br>响应头 <code>X-Total-Count</code> 是命中总数，被 <code>limit</code> 截断时额外带 <code>X-Result-Truncated: true</code>。",
     params:[
       ["format","enum","否","csv（默认）/ json / jsonl / md"],
@@ -906,5 +918,6 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 
 

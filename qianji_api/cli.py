@@ -376,6 +376,37 @@ def cmd_raw(api: Api, args) -> int:
     return 0
 
 
+def cmd_import_local(api: Api, args) -> int:
+    """从本机客户端库离线导入。"""
+    path = f"?path={urllib.parse.quote(args.path)}" if args.path else ""
+    data = api.post("/api/v1/import/local" + path)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"来源  {data.get('source')}")
+        print(f"读取  {data.get('read')} 条")
+        print(f"写入  {data.get('written')} 条")
+        if data.get("note"):
+            print(f"\n{data['note']}")
+    return 0
+
+
+def cmd_backup(api: Api, args) -> int:
+    if args.list:
+        data = api.get("/api/v1/backup")
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            for it in data.get("items") or []:
+                print(f"  {it.get('name')}  {it.get('size')} 字节")
+            if not (data.get("items") or []):
+                print("(还没有备份)")
+        return 0
+    data = api.post("/api/v1/backup")
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_serve(api: Api | None, args) -> int:
     """起服务（本地模式，不经过 HTTP）。"""
     if args.host:
@@ -495,6 +526,12 @@ def build_parser() -> argparse.ArgumentParser:
     sy = sub.add_parser("sync", help="同步最新账单", parents=[common])
     sy.add_argument("--full", action="store_true")
 
+    il = sub.add_parser("import-local", help="从本机客户端库离线导入历史账单", parents=[common])
+    il.add_argument("--path", help="客户端 sqlite 路径，缺省自动找")
+
+    bk = sub.add_parser("backup", help="立即备份 / 查看备份列表", parents=[common])
+    bk.add_argument("--list", action="store_true", help="只看列表，不新建备份")
+
     lg = sub.add_parser("login", help="登录钱迹账号", parents=[common])
     lg.add_argument("--email")
     lg.add_argument("--password")
@@ -536,6 +573,8 @@ HANDLERS = {
     "export": cmd_export,
     "images": cmd_images,
     "sync": cmd_sync,
+    "import-local": cmd_import_local,
+    "backup": cmd_backup,
     "login": cmd_login,
     "logout": cmd_logout,
     "raw": cmd_raw,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -758,6 +759,20 @@ class QianjiService:
         names = {int(k): v for k, v in (meta.get("category_names") or {}).items() if str(k).lstrip("-").isdigit()}
         top = group_by_category(rows, names)[:5]
         result["top_categories"] = top
+        return result
+
+    # ---------- 离线导入 ----------
+
+    def import_local(self, client_db: str | None = None) -> dict[str, Any]:
+        """从本机钱迹客户端的 sqlite 导入账单（没有在线登录时的兜底）。
+
+        只读到「客户端上次同步的快照」，要最新数据仍要走在线同步。
+        """
+        from .importer import DEFAULT_QIANJI_DB, import_from_client_db
+
+        path = client_db or os.environ.get("QIANJI_CLIENT_DB") or str(DEFAULT_QIANJI_DB)
+        result = import_from_client_db(path, store=self.store)
+        result["note"] = "这是客户端上次同步的快照；要最新数据请先登录再做一次同步"
         return result
 
     # ---------- 图片 ----------

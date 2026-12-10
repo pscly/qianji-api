@@ -9,11 +9,15 @@ import json
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qs
 
 PORT = 5055
 TOKEN = "mock-token-" + uuid.uuid4().hex[:16]
 now = int(time.time())
+
+# 供测试断言：客户端提交 syncall 时带的 status 与改了哪些
+STATE: dict[str, Any] = {}
 
 BOOKS = [{"bookid": -1, "name": "测试账本", "userid": "100000000000000000001", "sort": 0}]
 CATEGORIES = [{"id": 1001, "name": "三餐", "type": 0, "bookid": -1, "sort": 0}]
@@ -129,7 +133,62 @@ class Handler(BaseHTTPRequestHandler):
         if route == "book/list":
             return self._send({"ec": 200, "em": "", "data": {"books": BOOKS}})
 
+        if route == "bill/syncall":
+            # 真实上游的关键行为：status 不是 2 就静默忽略（返回 200 但什么都没改）
+            raw_v = (params.get("v") or [""])[0]
+            try:
+                payload = json.loads(raw_v)
+                changelist = json.loads(payload["bills"]["changelist"])
+                if isinstance(changelist, str):
+                    changelist = json.loads(changelist)
+            except Exception:
+                return self._send({"ec": 9002, "em": "请求错误", "data": {}})
+
+            updated_ids: list[str] = []
+            ignored_ids: list[str] = []
+            seen_status: list[Any] = []
+            for item in changelist:
+                bid = str(item.get("id"))
+                st = item.get("status")
+                seen_status.append(st)
+                if str(st) != "2":
+                    ignored_ids.append(bid)
+                    continue
+                target = next((b for b in BILLS if str(b["id"]) == bid), None)
+                if target is None:
+                    continue
+                for k in ("remark", "money", "type", "cateid", "assetid", "bookid", "time"):
+                    if k in item:
+                        target[k] = item[k]
+                updated_ids.append(bid)
+
+            STATE["last_syncall_status"] = seen_status
+            STATE["last_syncall_updated"] = updated_ids
+            STATE["last_syncall_ignored"] = ignored_ids
+            return self._send(
+                {
+                    "ec": 200,
+                    "em": "",
+                    "data": {"sync_result": {"bill": {"update_ids": updated_ids}}},
+                }
+            )
+
         return self._send({"ec": 5, "em": f"Action '{act}' was not found on handler '{ctrl}'", "data": {}})
+
+    def do_GET(self):  # noqa: N802
+        """仅测试用：查看假上游内部状态，验证客户端提交的字段是否合规。"""
+        if self.path == "/_mock/state":
+            body = json.dumps(
+                {"bills": len(BILLS), **STATE}, ensure_ascii=False
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
 
 
 if __name__ == "__main__":
