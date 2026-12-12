@@ -683,18 +683,24 @@ def create_bill_v1(
     response: Response,
     body: BillCreate,
     dry_run: bool = Query(False, description="true 只预览将提交的内容，不写上游"),
+    idempotency_key: str | None = Header(
+        None, alias="Idempotency-Key",
+        description="同一 key 24h 内只创建一次；网络重试或连点不会产生重复账单",
+    ),
 ):
     data = body.model_dump(exclude_unset=True, exclude_none=True)
     body_dry = bool(data.pop("dry_run", None))
     use_dry = dry_run or body_dry
     try:
-        result = get_service().create_bill(data, dry_run=use_dry)
+        result = get_service().create_bill(
+            data, dry_run=use_dry, idempotency_key=idempotency_key
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    # 预览没有创建资源，不该回 201
-    if not use_dry:
+    # 预览没有创建资源，不该回 201；幂等重放也没有新建，回 200
+    if not use_dry and not result.get("idempotent_replay"):
         response.status_code = 201
     return {"ok": True, **result}
 

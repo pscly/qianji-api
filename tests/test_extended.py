@@ -452,3 +452,68 @@ def test_options_lists_all_books(tmp_path):
     ids = [b["book_id"] for b in o["books"]]
     assert ids == [-1, 999]
     assert "hint" in o
+
+# ---------------- 幂等 ----------------
+
+def test_idem_store_roundtrip(tmp_path):
+    from qianji_api.store import Store
+
+    st = Store(str(tmp_path / "t.db"))
+    assert st.idem_get("k1") is None
+    st.idem_put("k1", {"id": "123", "created": True})
+    got = st.idem_get("k1")
+    assert got is not None and got["id"] == "123"
+
+
+def test_idem_store_expires(tmp_path):
+    from qianji_api.store import Store
+
+    st = Store(str(tmp_path / "t.db"))
+    st.idem_put("k2", {"id": "999"})
+    # max_age=0 时立刻过期
+    assert st.idem_get("k2", max_age=0) is None
+
+
+def test_idem_store_survives_bad_json(tmp_path):
+    from qianji_api.store import Store
+
+    st = Store(str(tmp_path / "t.db"))
+    st.kv_set("idem:bad", "not json")
+    assert st.idem_get("bad") is None
+
+
+def test_create_bill_replays_for_same_key(tmp_path, monkeypatch):
+    """同一个 Idempotency-Key 只应真正创建一次。"""
+    svc = _svc_with_dims(tmp_path)
+    calls = {"n": 0}
+
+    def fake_call(ctrl, act, params):
+        calls["n"] += 1
+        return {"data": {"sync_result": {"bill": {"new_ids": ["1797092787580000001"]}}}}
+
+    monkeypatch.setattr(svc, "call", fake_call)
+    monkeypatch.setattr(svc, "_credential_or_login", lambda: {"uid": "u1"})
+
+    payload = {"money": 12.0, "cateid": 100, "assetid": 900, "book_id": -1}
+    r1 = svc.create_bill(payload, idempotency_key="abc")
+    r2 = svc.create_bill(payload, idempotency_key="abc")
+    assert calls["n"] == 1, "第二次不应再打上游"
+    assert r2.get("idempotent_replay") is True
+    assert r1["id"] == r2["id"]
+
+
+def test_create_bill_different_key_creates_again(tmp_path, monkeypatch):
+    svc = _svc_with_dims(tmp_path)
+    calls = {"n": 0}
+
+    def fake_call(ctrl, act, params):
+        calls["n"] += 1
+        return {"data": {"sync_result": {"bill": {"new_ids": ["1797092787580000001"]}}}}
+
+    monkeypatch.setattr(svc, "call", fake_call)
+    monkeypatch.setattr(svc, "_credential_or_login", lambda: {"uid": "u1"})
+
+    payload = {"money": 12.0, "cateid": 100, "assetid": 900, "book_id": -1}
+    svc.create_bill(payload, idempotency_key="k1")
+    svc.create_bill(payload, idempotency_key="k2")
+    assert calls["n"] == 2

@@ -151,6 +151,9 @@ Content-Type: application/json
 <li><code>bill_time</code> 不填就是现在</li>
 <li>批量：<code>POST /api/v1/bills/batch-create</code>，<code>{"items": [...]}</code>，最多 200 条</li>
 </ul>
+<p><strong>防重复</strong>：脚本或 agent 可能重试。带上 <code>Idempotency-Key: &lt;任意唯一串&gt;</code> 头，</p>
+<p>同一个 key 24 小时内只会真正创建一次，重试会返回 <code>200</code> + <code>idempotent_replay: true</code>。</p>
+<p>不确定会不会重试时，一律建议带上。</p>
 <p><strong>如果报 <code>分类 X 属于账本 Y，不是目标账本 Z</code></strong>：说明你用了别的账本的分类 ID，</p>
 <p>换成目标账本的名字（如 <code>"三餐"</code>）让服务自己解析。</p>
 <hr>

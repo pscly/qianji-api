@@ -119,6 +119,10 @@ POST /api/v1/bills
 - `bill_time` 不填就是现在
 - 批量：`POST /api/v1/bills/batch-create`，`{"items": [...]}`，最多 200 条
 
+**防重复**：脚本或 agent 可能重试。带上 `Idempotency-Key: <任意唯一串>` 头，
+同一个 key 24 小时内只会真正创建一次，重试会返回 `200` + `idempotent_replay: true`。
+不确定会不会重试时，一律建议带上。
+
 **如果报 `分类 X 属于账本 Y，不是目标账本 Z`**：说明你用了别的账本的分类 ID，
 换成目标账本的名字（如 `"三餐"`）让服务自己解析。
 

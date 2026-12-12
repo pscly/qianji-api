@@ -1723,6 +1723,17 @@ function openAdd(){
 }
 
 async function saveNew(bookId){
+  // 连点保护：第一次点击后立刻置位，后续点击直接忽略
+  if (state._savingNew) return;
+  state._savingNew = true;
+  try {
+    await _saveNewInner(bookId);
+  } finally {
+    state._savingNew = false;
+  }
+}
+
+async function _saveNewInner(bookId){
   const amount = Number($("aMoney").value);
   if (!Number.isFinite(amount) || amount <= 0){ toast("金额要大于 0", "err"); return; }
   if (!$("aCate").value){ toast("请选择分类", "err"); return; }
@@ -1743,8 +1754,11 @@ async function saveNew(bookId){
 
   // 先 dry-run 让用户确认，和修改流程保持一致
   let preview;
+  const saveBtn = $("aSave");
+  const restore = () => { if (saveBtn){ saveBtn.disabled = false; saveBtn.textContent = "保存"; } };
+  if (saveBtn){ saveBtn.disabled = true; saveBtn.textContent = "校验中…"; }
   try { preview = await api("/api/v1/bills?dry_run=true", { method: "POST", body: JSON.stringify(body) }); }
-  catch (e) { toast("预览失败：" + e.message, "err"); return; }
+  catch (e) { restore(); toast("预览失败：" + e.message, "err"); return; }
   const w = preview.would_create || {};
   const rows = [
     ["金额", money(w.money)],
@@ -1756,14 +1770,16 @@ async function saveNew(bookId){
   ].map(([k, v]) => `<div><span class="k">${esc(k)}</span>　<span class="n">${esc(v)}</span></div>`).join("");
 
   const ok = await confirmDialog("确认新增这笔账单？", "", "确认保存", false, `<div class="diffbox">${rows}</div>`);
-  if (!ok) return;
+  if (!ok) { restore(); return; }
 
+  // 提交期间禁用按钮，避免连点创建出多条
+  if (saveBtn){ saveBtn.disabled = true; saveBtn.textContent = "保存中…"; }
   try {
     const r = await api("/api/v1/bills", { method: "POST", body: JSON.stringify(body) });
     closeModal();
     toast(`已新增 ${r.id}`, "ok");
     await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
-  } catch (e) { toast("新增失败：" + e.message, "err"); }
+  } catch (e) { restore(); toast("新增失败：" + e.message, "err"); }
 }
 
 function openEdit(bill){

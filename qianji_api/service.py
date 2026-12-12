@@ -824,13 +824,23 @@ class QianjiService:
         return int(hit["id"])
 
     def create_bill(
-        self, data: dict[str, Any], *, dry_run: bool = False, source: str = "api-create"
+        self, data: dict[str, Any], *, dry_run: bool = False, source: str = "api-create",
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """新增一笔账单。
 
         必填：money / cateid / assetid；可选 type / book_id / bill_time / remark / tags。
         与修改一致，提交时 `status` 必须是 2，否则上游返回 200 但静默忽略。
+
+        `idempotency_key` 给定时，同 key 在有效期内只会真正创建一次——
+        网络重试或用户连点都不会造出重复账单。
         """
+        # 幂等：同 key 直接回上次结果
+        if idempotency_key and not dry_run:
+            cached = self.store.idem_get(idempotency_key)
+            if cached is not None:
+                return {**cached, "idempotent_replay": True}
+
         money = data.get("money")
         if money is None:
             raise ValueError("缺少 money")
@@ -900,13 +910,16 @@ class QianjiService:
         stored = {**bill, "status": 1}
         self.store.upsert_bills([stored])
         audit_id = self.store.add_audit(str(bill["id"]), "create", None, stored, source)
-        return {
+        payload = {
             "id": str(bill["id"]),
             "created": True,
             "bill": stored,
             "audit_id": audit_id,
             "result": result,
         }
+        if idempotency_key:
+            self.store.idem_put(idempotency_key, payload)
+        return payload
 
     def batch_create(
         self, items: list[dict[str, Any]], *, dry_run: bool = False, source: str = "api-create-batch"

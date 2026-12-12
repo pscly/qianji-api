@@ -582,7 +582,7 @@ const E = [
 
   /* ---------- 新增 ---------- */
 
-  { grp:"账单新增", id:"create", m:"POST", p:"/api/v1/bills", d:"新增一笔账单。必填 <code>money / cateid / assetid</code>。<br><b>cateid / assetid 可以直接传名称</b>（如 <code>\"三餐\"</code>、<code>\"微信\"</code>），服务会按目标账本自动解析成 ID——钱迹每个账本各有一套分类，同名但 ID 不同，传错 ID 会被拦下并告诉你正确的归属。<br>加 <code>?dry_run=true</code> 只预览不写入。",
+  { grp:"账单新增", id:"create", m:"POST", p:"/api/v1/bills", d:"新增一笔账单。必填 <code>money / cateid / assetid</code>。<br><b>cateid / assetid 可以直接传名称</b>（如 <code>\"三餐\"</code>、<code>\"微信\"</code>），服务会按目标账本自动解析成 ID——钱迹每个账本各有一套分类，同名但 ID 不同，传错 ID 会被拦下并告诉你正确的归属。<br>加 <code>?dry_run=true</code> 只预览不写入；带 <code>Idempotency-Key</code> 头时同一 key 24 小时内只创建一次（网络重试/连点不会重复记账）。",
     params:[
       ["money","float","是","金额，必须大于 0"],
       ["cateid","string | int","是","分类 ID 或名称（自动校验属于目标账本）"],
@@ -594,7 +594,8 @@ const E = [
       ["tags","string[]","否","标签名列表，最多 20 个"],
       ["images","string[]","否","凭证图片 key"],
       ["id","string","否","指定 ID；不填自动生成 19 位"],
-      ["dry_run","bool","否","true 只预览；等价于 ?dry_run=true"]
+      ["dry_run","bool","否","true 只预览；等价于 ?dry_run=true"],
+      ["Idempotency-Key","header","否","同一 key 24h 内只创建一次；重放回 200 + idempotent_replay=true"]
     ],
     body:`{"money": 25.5, "cateid": "三餐", "assetid": "微信",
  "remark": "午饭", "tags": ["工作日"]}`,

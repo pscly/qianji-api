@@ -185,11 +185,33 @@ class Store:
 
     # ---------- 账单 ----------
 
-    def dimension_summary(self) -> dict[str, Any]:
-        """本地账单里出现过的账本/分类/资产，用于没有在线登录时兜底。
+    def idem_get(self, key: str, max_age: int = 86400) -> dict[str, Any] | None:
+        """取幂等记录。超过 max_age 视为过期。
 
-        只做 DISTINCT，50k 行也在几毫秒内。
+        kv 表只有 key/value 两列，所以把时间戳一起塞进 value：
+        {"at": <ts>, "payload": {...}}
         """
+        raw = self.kv_get(f"idem:{key}")
+        if not raw:
+            return None
+        try:
+            rec = json.loads(raw)
+            at = float(rec.get("at") or 0)
+            if time.time() - at > max_age:
+                return None
+            payload = rec.get("payload")
+            return payload if isinstance(payload, dict) else None
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return None
+
+    def idem_put(self, key: str, payload: dict[str, Any]) -> None:
+        """记录一次幂等结果，供重试时原样返回。"""
+        self.kv_set(
+            f"idem:{key}",
+            json.dumps({"at": time.time(), "payload": payload}, ensure_ascii=False),
+        )
+
+    def dimension_summary(self) -> dict[str, Any]:
         books: list[dict[str, Any]] = []
         try:
             for bookid, name in self.conn.execute(
