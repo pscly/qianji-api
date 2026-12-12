@@ -1223,9 +1223,26 @@ function fillSelect(el, items, valueKey, labelKey, allLabel){
 function applyMeta(meta){
   state.meta = meta;
   fillSelect($("fBook"), meta.books || [], "bookid", "name", "全部账本");
-  fillSelect($("fCate"), (meta.categories || []).slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)), "id", "name", "全部分类");
+  fillCateSelect();
   fillSelect($("fAsset"), meta.assets || [], "id", "name", "全部资产");
   restoreActiveBook();
+}
+
+/** 分类是按账本隔离的：切了账本只显示该账本的分类，避免选到别的账本的 ID。
+ *  注意 bookid=-1 属于「日常账本」，不能当成「通用分类」带进其他账本。 */
+function fillCateSelect(){
+  const meta = state.meta || {};
+  const book = $("fBook") ? $("fBook").value : "";
+  let cats = meta.categories || [];
+  if (book){
+    cats = cats.filter((c) => c.bookid !== undefined && c.bookid !== null
+      && String(c.bookid) === String(book));
+  }
+  const current = $("fCate") ? $("fCate").value : "";
+  fillSelect($("fCate"), cats.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)),
+    "id", "name", "全部分类");
+  // 原来选中的分类如果不在新列表里就清空
+  if (current && ![...$("fCate").options].some((o) => o.value === current)) $("fCate").value = "";
 }
 
 /* ---------- 当前账本：切换后全局生效，并记住选择 ---------- */
@@ -1262,6 +1279,7 @@ function setActiveBook(v){
 
 function onBookChange(){
   setActiveBook($("fBook").value);
+  fillCateSelect();   // 分类按账本隔离，切账本要重建下拉
   state.offset = 0;
   const label = activeBook();
   toast(label ? `已切到「${label.name}」` : "已切回全部账本", "ok");
