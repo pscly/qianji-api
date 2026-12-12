@@ -1,4 +1,0 @@
-chore: 移除误提交的临时提交信息文件
-
-_msg.txt 是上一轮用 git commit -F 时留下的临时文件，被一起提交了。
-删掉并把 *.txt 临时文件加进 .gitignore（但要保留 docs 下的）。

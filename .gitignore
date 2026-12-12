@@ -51,3 +51,10 @@ desktop.ini
 qianji-images/
 *.webp
 
+
+# 临时文件（提交信息、临时脚本等）
+_*.txt
+_*.py
+_*.js
+_*.mjs
+
