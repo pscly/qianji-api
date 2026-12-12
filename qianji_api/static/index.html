@@ -316,6 +316,10 @@
   .imgbadge{display:inline-block; margin-right:6px; font-size:10.5px; color:var(--brand);
     background:var(--brand-soft); border-radius:5px; padding:0 5px; vertical-align:1px; font-variant-numeric:tabular-nums}
 
+  /* 预算进度条 */
+  .budget-bar{height:6px; border-radius:99px; background:var(--chip); overflow:hidden; margin-bottom:4px; min-width:70px}
+  .budget-bar span{display:block; height:100%; border-radius:99px; transition:width .25s}
+
   /* 当前账本标记 */
   .bookchip{display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:99px;
     background:var(--brand-soft); color:var(--brand); font-size:12.5px; font-weight:500;
@@ -502,6 +506,7 @@
       <div class="group">数据</div>
       <button class="navitem on" data-page="bills"><span class="ico">▤</span>账单</button>
       <button class="navitem" data-page="analysis"><span class="ico">◭</span>分析</button>
+      <button class="navitem" data-page="budget"><span class="ico">◎</span>预算</button>
       <button class="navitem" data-page="history"><span class="ico">⟲</span>操作历史<span class="badge" id="navAuditCount"></span></button>
       <div class="group">开发</div>
       <a class="navitem" href="/api"><span class="ico">⌘</span>API 文档</a>
@@ -643,6 +648,21 @@
       </section>
 
       <!-- ============ 分析 ============ -->
+      <section class="page" id="page-budget" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">预算执行</div>
+              <div class="panel-hint">预算额度来自钱迹客户端（用 import-local 导入），已用金额按本地账单实时算</div>
+            </div>
+            <div class="panel-actions">
+              <select id="budgetMonth" style="min-width:130px"></select>
+            </div>
+          </div>
+          <div id="budgetBody"><div class="skeleton">加载中…</div></div>
+        </section>
+      </section>
+
       <section class="page" id="page-analysis" hidden>
         <section class="cards" id="insightCards">
           <div class="stat"><div class="k">连续记账</div><div class="v" id="inStreak">—</div><div class="sub">连续有记录的天数</div></div>
@@ -1083,16 +1103,21 @@ document.addEventListener("keydown", (e) => {
 const PAGE_META = {
   bills: { title: "账单", sub: "按条件筛选、查看与修改" },
   analysis: { title: "分析", sub: "消费结构、节奏与异常" },
+  budget: { title: "预算", sub: "预算额度与实际支出对比" },
   history: { title: "操作历史", sub: "本服务对账单的改动留痕" },
 };
 function switchPage(page){
   state.page = page;
   document.querySelectorAll(".navitem[data-page]").forEach((t) => t.classList.toggle("on", t.dataset.page === page));
-  ["bills","analysis","history"].forEach((p) => { $(`page-${p}`).hidden = p !== page; });
+  ["bills","analysis","budget","history"].forEach((p) => {
+    const el = $(`page-${p}`);
+    if (el) el.hidden = p !== page;
+  });
   const pm = PAGE_META[page] || PAGE_META.bills;
   $("pageTitle").textContent = pm.title;
   $("pageSub").textContent = pm.sub;
   if (page === "analysis") loadAnalysis();
+  if (page === "budget") loadBudget();
   if (page === "history") loadAudit(0);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -1454,6 +1479,99 @@ async function loadBills(){
   $("btnCsv").href = "/api/v1/export?" + qs(p);
   await loadSummary();
 }
+/* ---------- 预算 ---------- */
+let _budgetBound = false;
+
+async function loadBudget(){
+  const box = $("budgetBody");
+  const sel = $("budgetMonth");
+  try {
+    // 月份列表只在第一次填充；切换走 onchange 直接重载
+    if (!_budgetBound){
+      _budgetBound = true;
+      sel.onchange = () => loadBudget();
+    }
+    if (!sel.dataset.filled){
+      const m = await api("/api/v1/budget/months");
+      const months = m.months || [];
+      const keep = sel.value;
+      if (months.length){
+        sel.innerHTML = months.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+        const now = new Date();
+        const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        if (keep && months.includes(keep)) sel.value = keep;
+        else if (months.includes(cur)) sel.value = cur;
+        else sel.value = months[months.length - 1];
+      } else {
+        sel.innerHTML = `<option value="">无预算月份</option>`;
+      }
+      sel.dataset.filled = "1";
+    }
+
+    const month = sel.value;
+    if (!month){
+      box.innerHTML = `<div class="empty" style="padding:40px">
+        <div>还没有预算数据</div>
+        <div class="panel-hint" style="margin-top:8px">
+          预算来自钱迹客户端。先在钱迹 App 里设置预算，
+          再用 CLI 导一次：<code>qianji import-local</code>（需要把客户端库挂进容器）
+        </div></div>`;
+      return;
+    }
+
+    const [y, m] = month.split("-");
+    const book = activeBook();
+    const q = new URLSearchParams({ year: y, month: String(Number(m)) });
+    if (book) q.set("book_id", book.bookid);
+    const d = await api("/api/v1/budget?" + q.toString());
+
+    if (!d.count){
+      box.innerHTML = `<div class="empty" style="padding:40px">${esc(d.hint || "这个月没有预算")}</div>`;
+      return;
+    }
+
+    const pct = d.total_used_pct;
+    const over = pct !== null && pct > 100;
+    const near = pct !== null && pct >= 80 && pct <= 100;
+    const color = over ? "var(--expense)" : (near ? "var(--patch)" : "var(--income)");
+
+    const rows = (d.items || []).map((i) => {
+      const ipct = i.used_pct;
+      const ic = ipct === null || ipct === undefined ? "var(--muted)"
+        : (ipct > 100 ? "var(--expense)" : (ipct >= 80 ? "var(--patch)" : "var(--income)"));
+      const statusCn = { ok: "正常", near: "接近上限", over: "已超支" }[i.status] || "";
+      // 账本名从 meta 里取，取不到才退回 ID
+      const books = (state.meta && state.meta.books) || [];
+      const bk = books.find((x) => String(x.bookid) === String(i.book_id));
+      const bookName = bk ? bk.name : String(i.book_id);
+      return `<tr>
+        <td data-label="账本">${esc(bookName)}</td>
+        <td data-label="预算" class="num">${esc(money(i.budget))}</td>
+        <td data-label="已用" class="num" style="color:${ic}">${i.used === undefined ? "—" : esc(money(i.used))}</td>
+        <td data-label="剩余" class="num" style="color:${i.remaining < 0 ? "var(--expense)" : "inherit"}">${i.remaining === undefined ? "—" : esc(money(i.remaining))}</td>
+        <td data-label="使用率">
+          <div class="budget-bar"><span style="width:${Math.min(ipct || 0, 100)}%;background:${ic}"></span></div>
+          <span style="font-size:11.5px;color:${ic}">${ipct === null || ipct === undefined ? "—" : ipct + "%"}</span>
+        </td>
+        <td data-label="状态">${esc(statusCn)}</td>
+      </tr>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div class="cards" style="margin-bottom:16px">
+        <div class="stat"><div class="k">预算</div><div class="v" style="color:var(--brand)">${money(d.total_budget)}</div><div class="sub">${d.count} 项</div></div>
+        <div class="stat"><div class="k">已用</div><div class="v" style="color:${color}">${money(d.total_used)}</div><div class="sub">${pct === null ? "—" : pct + "%"}</div></div>
+        <div class="stat"><div class="k">剩余</div><div class="v" style="color:${d.total_remaining < 0 ? "var(--expense)" : "var(--income)"}">${money(d.total_remaining)}</div><div class="sub">${d.total_remaining < 0 ? "已超支" : "可用"}</div></div>
+      </div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>账本</th><th>预算</th><th>已用</th><th>剩余</th><th>使用率</th><th>状态</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="empty" style="padding:40px">预算加载失败：${esc(e.message)}</div>`;
+  }
+}
+
 /** 本月支出与上月同期的对比，显示在统计卡副标题里。 */
 async function loadCompare(){
   const now = new Date();

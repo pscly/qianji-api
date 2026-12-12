@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.3.0</span>
+      <span class="tag">v4.4.0</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -487,6 +487,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.4.0</code></td><td>新增<b>预算</b>：<code>GET /api/v1/budget</code> 给出额度 vs 实际支出（含 used/remaining/used_pct/status 三档），<code>/budget/months</code> 列出设过预算的月份；CLI 加 <code>budget</code> 命令；网页新增「预算」页（月份切换 + 进度条）。<b>预算数据来自客户端库</b>（上游 <code>budget/list</code> 参数未逆出），<code>import-local</code> 会一并导入并写入新表 <code>budget</code>；compose 增加客户端库只读挂载。</td></tr>
           <tr><td><code>v4.3.0</code></td><td>新增<b>账单新增与删除</b>：<code>POST /api/v1/bills</code>（含 dry-run 预览）、<code>batch-create</code>、<code>DELETE /bills/{id}</code>、<code>batch-delete</code>、<code>POST /bills/{id}/restore</code>（从删除审计重建）。逆向确认删除通道是 <code>bill/syncall</code> 的 <b>dellist</b>（改 status 无效）。CLI 增加 <code>add</code> / <code>add-batch</code> / <code>delete</code> / <code>restore</code>；网页顶部加「记一笔」，带确认预览且分类只列当前账本的。</td></tr>
           <tr><td><code>v4.2.0</code></td><td>新增 <code>/api/v1/balance</code> 资产负债表：按 <code>type</code> 区分资金账户与信用账户、尊重 <code>incount</code>（是否计入总资产），给出资产 / 负债 / 净资产与信用卡额度使用率；<code>overview</code> 增加 <code>debt_total</code> / <code>net_worth</code>。新增<b>当前账本上下文</b>：切换后顶部标记、统计卡、趋势图、分析页全部跟随并记住选择。修：月度趋势取的是「数据里最后 N 个月」而不是「当前月往前 N 个月」，账本久未记账时显示成几年前的乱序月份；<code>trend</code> / <code>weekday</code> / <code>insights</code> / <code>overview</code> 不支持账本参数。</td></tr>
           <tr><td><code>v4.1.4</code></td><td>网页端支持<b>离线浏览</b>：导过本地数据但没登录时，登录卡片上多一个「先看本地数据」入口，进入后看到的是客户端上次同步的快照，顶部有提示条，<b>修改 / 同步 / 撤销全部拦住</b>；主动登出后入口不再出现（空库照旧返回 400，页面弹登录）。</td></tr>
@@ -826,6 +827,23 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
   "assets": [{"id": 1743872302548, "name": "现金", "kind": "fund", "stype_name": "现金", "money": 0}]
 }` },
 
+  { grp:"统计", id:"budget", m:"GET", p:"/api/v1/budget", d:"预算执行情况：额度 vs 实际支出。<br><b>预算数据来自客户端库</b>（上游 <code>budget/list</code> 的参数没能逆向出来），需要先跑 <code>import-local</code> 从本机钱迹客户端导入；已用金额则用本地账单实时算。<br><code>status</code> 三档：<code>ok</code> 正常、<code>near</code> ≥80%、<code>over</code> 已超支。",
+    params:[["year","int","否","年份，默认今年"],["month","int","否","1–12，默认本月"],["book_id","int","否","只看某个账本"]],
+    resp:`{
+  "ok": true, "year": 2026, "month": 12, "count": 1,
+  "total_budget": 3500.0, "total_used": 1576.62,
+  "total_remaining": 1923.38, "total_used_pct": 45.0,
+  "items": [{
+    "budget_id": 17963654229961288, "book_id": 17439499028396144,
+    "scope": "total", "budget": 3500.0,
+    "used": 1576.62, "remaining": 1923.38, "used_pct": 45.0, "status": "ok"
+  }]
+}` },
+
+  { grp:"统计", id:"budgetmonths", m:"GET", p:"/api/v1/budget/months", d:"哪些月份设过预算，按时间升序，前端可直接拿来做月份下拉。",
+    params:[],
+    resp:`{"ok": true, "months": ["2026-03", "2026-04", "...", "2026-12"], "count": 10}` },
+
   { grp:"统计", id:"compare", m:"GET", p:"/api/v1/compare", d:"本期 vs 上期对比。自动取<b>紧邻的等长上一段</b>，省得自己算时间窗口。上期为 0 时 <code>pct</code> 返回 <code>null</code>（不报错也不给无穷大）。",
     params:[["since","string","是","本期开始"],["until","string","是","本期结束"],["book_id","int","否","只看某个账本"]],
     resp:`{
@@ -1006,6 +1024,7 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 
 
 

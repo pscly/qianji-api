@@ -89,6 +89,8 @@ GET /api/v1/bills?since=2026-12-01&until=2026-12-31&type=0&limit=50&order=time_d
 | 星期分布 | `GET /api/v1/stats/weekday` |
 | 记账习惯洞察 | `GET /api/v1/stats/insights` |
 | 资产负债 | `GET /api/v1/balance` |
+| **预算执行** | `GET /api/v1/budget?year=2026&month=12` |
+| 有预算的月份 | `GET /api/v1/budget/months` |
 
 这些统计接口大多支持 `book_id`。
 
@@ -98,6 +100,18 @@ GET /api/v1/bills?since=2026-12-01&until=2026-12-31&type=0&limit=50&order=time_d
 
 **`compare`** 更直接：自动取紧邻的等长上一段，返回 `diff` 与 `pct`。
 上期为 0 时 `pct` 返回 `null`（不报错也不给无穷大）。
+
+**预算** `GET /api/v1/budget` 给出额度 vs 已用：
+
+```json
+{"total_budget": 3500, "total_used": 1576.62, "total_remaining": 1923.38,
+ "total_used_pct": 45.0,
+ "items": [{"book_id": 174…, "budget": 3500, "used": 1576.62,
+            "remaining": 1923.38, "used_pct": 45.0, "status": "ok"}]}
+```
+
+`status` 三档：`ok` 正常、`near` ≥80%、`over` 已超支。
+预算数据需要先用 `import-local` 从客户端库导入（上游 `budget/list` 的参数没法用）。
 
 ---
 

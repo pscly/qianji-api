@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_bill ON audit(bill_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS budget (
+    budget_id   INTEGER PRIMARY KEY,
+    userid      TEXT,
+    bookid      INTEGER,
+    type        INTEGER,
+    typeinfo    TEXT,
+    flag        INTEGER,
+    cateid      INTEGER,
+    money       REAL,
+    createtime  INTEGER,
+    sort        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_budget_month ON budget(typeinfo);
 """
 
 
@@ -224,6 +238,51 @@ class Store:
         cats = [r[0] for r in self.conn.execute("SELECT DISTINCT cateid FROM bill").fetchall()]
         assets = [r[0] for r in self.conn.execute("SELECT DISTINCT assetid FROM bill").fetchall()]
         return {"books": books, "categories": cats, "assets": assets}
+
+    def upsert_budgets(self, rows: list[dict[str, Any]]) -> int:
+        """写入预算行（来自客户端库导入）。"""
+        if not rows:
+            return 0
+        payload = []
+        for r in rows:
+            payload.append((
+                r.get("budgetid"),
+                r.get("userid"),
+                r.get("bookid"),
+                r.get("type"),
+                r.get("typeinfo"),
+                r.get("flag"),
+                r.get("cateid"),
+                r.get("money"),
+                r.get("createtime"),
+                r.get("sort"),
+            ))
+        self.conn.executemany(
+            "INSERT INTO budget (budget_id,userid,bookid,type,typeinfo,flag,cateid,money,createtime,sort) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(budget_id) DO UPDATE SET "
+            "money=excluded.money, typeinfo=excluded.typeinfo, cateid=excluded.cateid, "
+            "bookid=excluded.bookid, type=excluded.type, flag=excluded.flag",
+            payload,
+        )
+        self.conn.commit()
+        return len(payload)
+
+    def all_budgets(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT budget_id AS budgetid, userid, bookid, type, typeinfo, flag, cateid, money, "
+            "createtime, sort FROM budget"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def month_spend_by_book(self, since: int, until: int) -> dict[str, float]:
+        """按账本汇总某段时间的支出（type=0）。"""
+        rows = self.conn.execute(
+            "SELECT bookid, SUM(money) AS s FROM bill "
+            "WHERE type = 0 AND bill_time >= ? AND bill_time < ? GROUP BY bookid",
+            (since, until),
+        ).fetchall()
+        return {str(r["bookid"]): float(r["s"] or 0) for r in rows}
 
     def upsert_bills(self, bills: list[dict[str, Any]]) -> int:
         now = time.time()

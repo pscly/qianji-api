@@ -23,6 +23,7 @@
 | 账单修改 | 单笔 / 批量修改，**支持 dry-run 预览**，改错可**撤销** |
 | **账单新增** | 单笔 / 批量新增，带 dry-run 预览；自动生成 19 位 ID |
 | **账单删除** | 单笔 / 批量删除，记审计，**可从删除审计恢复** |
+| **预算** | 额度 vs 实际支出，含使用率三档与超支提示 |
 | **凭证图片** | 三种尺寸直链 + 本地缓存代理，网页里可直接看大图 |
 | **导出** | csv / json / jsonl / md 四种格式，可按任意筛选条件导出 |
 | 审计与备份 | 每次修改留 before/after 快照；每日自动备份，可从备份恢复 |
@@ -236,6 +237,7 @@ python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
 python -m qianji_api export --format jsonl -o all.jsonl
 python -m qianji_api images <账单ID> --style origin --download
 python -m qianji_api sync
+python -m qianji_api budget                      # 预算执行情况（可加 --month 2026-10）
 python -m qianji_api options                     # 先看可选的分类/资产（AI 友好）
 python -m qianji_api add --money 25.5 --cate 三餐 --asset 微信 --remark 午饭   # 用名字最省事
 python -m qianji_api add --money 25.5 --cate 41793735 --assetid 1743872302548 --dry-run  # 用 ID + 预览
@@ -302,6 +304,31 @@ python -m qianji_api import-local --path "C:\...\qianjiapp.db"
 - 删除会记审计，之后可用 `POST /api/v1/bills/{id}/restore` 从审计重建
 
 网页顶部有「＋ 记一笔」，保存前弹确认预览，分类只列当前账本的。
+
+## 预算
+
+`GET /api/v1/budget?year=2026&month=12` 给出额度与实际支出的对比：
+
+```json
+{"total_budget": 3500, "total_used": 1576.62, "total_remaining": 1923.38,
+ "total_used_pct": 45.0,
+ "items": [{"book_id": 174…, "budget": 3500, "used": 1576.62,
+            "remaining": 1923.38, "used_pct": 45.0, "status": "ok"}]}
+```
+
+`status` 三档：`ok` 正常、`near` ≥80%、`over` 已超支。
+`GET /api/v1/budget/months` 列出设过预算的月份。
+
+**数据来源**：上游 `budget/list` 的参数没能逆向出来（试过 bookid/type/typeinfo
+的各种组合都是 `ec=9002`），但预算就在客户端库里。所以：
+
+1. 把客户端库目录只读挂进容器（compose 里已配好）
+2. 跑一次 `import-local`，预算会随账单一起导入
+
+已用金额是**用本地账单实时算**的，实测与客户端显示一致
+（小共享 2026-12：预算 3500，已用 1576.62）。
+
+网页左侧有「预算」页，可以切换月份看历史。
 
 ## 资产负债与账本
 
@@ -402,6 +429,7 @@ qianji_api/
 ## License
 
 MIT
+
 
 
 

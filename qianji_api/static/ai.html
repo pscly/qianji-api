@@ -132,6 +132,8 @@ tr:last-child td{border-bottom:none}
 <tr><td>星期分布</td><td><code>GET /api/v1/stats/weekday</code></td></tr>
 <tr><td>记账习惯洞察</td><td><code>GET /api/v1/stats/insights</code></td></tr>
 <tr><td>资产负债</td><td><code>GET /api/v1/balance</code></td></tr>
+<tr><td><strong>预算执行</strong></td><td><code>GET /api/v1/budget?year=2026&amp;month=12</code></td></tr>
+<tr><td>有预算的月份</td><td><code>GET /api/v1/budget/months</code></td></tr>
 </tbody></table>
 <p>这些统计接口大多支持 <code>book_id</code>。</p>
 <p><strong><code>digest</code> 已经包含</strong>：汇总、分类 Top 8、最大单笔、最近 N 条，</p>
@@ -139,6 +141,13 @@ tr:last-child td{border-bottom:none}
 <p>所以「这个月比上个月多花了多少」不用自己再查一次。</p>
 <p><strong><code>compare</code></strong> 更直接：自动取紧邻的等长上一段，返回 <code>diff</code> 与 <code>pct</code>。</p>
 <p>上期为 0 时 <code>pct</code> 返回 <code>null</code>（不报错也不给无穷大）。</p>
+<p><strong>预算</strong> <code>GET /api/v1/budget</code> 给出额度 vs 已用：</p>
+<pre>{"total_budget": 3500, "total_used": 1576.62, "total_remaining": 1923.38,
+ "total_used_pct": 45.0,
+ "items": [{"book_id": 174…, "budget": 3500, "used": 1576.62,
+            "remaining": 1923.38, "used_pct": 45.0, "status": "ok"}]}</pre>
+<p><code>status</code> 三档：<code>ok</code> 正常、<code>near</code> ≥80%、<code>over</code> 已超支。</p>
+<p>预算数据需要先用 <code>import-local</code> 从客户端库导入（上游 <code>budget/list</code> 的参数没法用）。</p>
 <hr>
 <h2>3. 新增（最容易出错）</h2>
 <p><strong>先预览，再提交</strong>：</p>

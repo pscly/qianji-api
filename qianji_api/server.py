@@ -93,7 +93,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.3.0",
+    version="4.4.0",
     lifespan=lifespan,
 )
 
@@ -663,6 +663,27 @@ def assets_v1():
     return {"ok": True, "items": get_service().assets()}
 
 
+@app.get(f"{V1}/budget", tags=["统计"], summary="预算执行情况（额度 vs 实际支出）", dependencies=[Auth])
+def budget_v1(
+    year: int | None = Query(None, description="年份，默认今年"),
+    month: int | None = Query(None, ge=1, le=12, description="月份 1–12，默认本月"),
+    book_id: int | None = Query(None, description="只看某个账本"),
+):
+    """预算额度与实际支出的对比。
+
+    预算数据来自客户端库导入（`import-local` 会一起带上），已用金额用本地账单实时算。
+    """
+    try:
+        return {"ok": True, **get_service().budgets(year=year, month=month, book_id=book_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get(f"{V1}/budget/months", tags=["统计"], summary="哪些月份设过预算", dependencies=[Auth])
+def budget_months_v1():
+    return {"ok": True, **get_service().budget_months()}
+
+
 @app.get(
     f"{V1}/options",
     tags=["元数据"],
@@ -1117,6 +1138,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 

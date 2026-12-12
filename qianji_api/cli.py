@@ -549,6 +549,64 @@ def cmd_options(api: Api, args) -> int:
     return 0
 
 
+def cmd_budget(api: Api, args) -> int:
+    """预算执行情况。"""
+    if args.months:
+        data = api.get("/api/v1/budget/months")
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print("有预算的月份：" + "、".join(data.get("months") or []) if data.get("months") else "还没有预算数据")
+        return 0
+
+    q = {}
+    if args.month:
+        # 支持 2026-12 或 12
+        if "-" in args.month:
+            y, m = args.month.split("-")[:2]
+            q["year"], q["month"] = int(y), int(m)
+        else:
+            q["month"] = int(args.month)
+    if args.book_id is not None:
+        q["book_id"] = args.book_id
+    path = "/api/v1/budget" + ("?" + urllib.parse.urlencode(q) if q else "")
+    data = api.get(path)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if not data.get("count"):
+        print(data.get("hint") or "这几个月没有预算数据")
+        return 0
+
+    y, m = data.get("year"), data.get("month")
+    print(f"{y}-{m:02d}  预算 {_money(data.get('total_budget'))}  "
+          f"已用 {_money(data.get('total_used'))}  "
+          f"剩余 {_money(data.get('total_remaining'))}  "
+          f"使用率 {data.get('total_used_pct')}%\n")
+
+    # 账本名从 meta 取，取不到退回 ID
+    try:
+        meta = api.get("/api/v1/meta")
+        book_names = {str(b.get("bookid")): b.get("name") for b in (meta.get("books") or [])}
+    except ApiError:
+        book_names = {}
+
+    print(f"  {'账本':<18} {'预算':>10} {'已用':>10} {'剩余':>10} {'使用率':>8}  状态")
+    print("  " + "-" * 66)
+    status_cn = {"ok": "正常", "near": "接近上限", "over": "已超支"}
+    for i in data.get("items") or []:
+        used = i.get("used")
+        pct = i.get("used_pct")
+        mark = status_cn.get(i.get("status"), i.get("status") or "")
+        bname = book_names.get(str(i.get("book_id"))) or str(i.get("book_id"))
+        print(f"  {bname:<18} {_money(i.get('budget')):>10} "
+              f"{_money(used) if used is not None else '—':>10} "
+              f"{_money(i.get('remaining')) if i.get('remaining') is not None else '—':>10} "
+              f"{(str(pct) + '%') if pct is not None else '—':>8}  {mark}")
+    return 0
+
+
 def cmd_serve(api: Api | None, args) -> int:
     """起服务（本地模式，不经过 HTTP）。"""
     if args.host:
@@ -671,6 +729,11 @@ def build_parser() -> argparse.ArgumentParser:
     il = sub.add_parser("import-local", help="从本机客户端库离线导入历史账单", parents=[common])
     il.add_argument("--path", help="客户端 sqlite 路径，缺省自动找")
 
+    bd = sub.add_parser("budget", help="预算执行情况", parents=[common])
+    bd.add_argument("--month", help="YYYY-MM 或 月份数字，默认本月")
+    bd.add_argument("--book-id", type=int, dest="book_id", help="只看某个账本")
+    bd.add_argument("--months", action="store_true", help="列出有预算的月份")
+
     op = sub.add_parser("options", help="列出新增账单可选的分类与资产", parents=[common])
     op.add_argument("--book-id", type=int, dest="book_id", help="账本 ID，默认日常账本")
 
@@ -749,6 +812,7 @@ HANDLERS = {
     "import-local": cmd_import_local,
     "add": cmd_add,
     "options": cmd_options,
+    "budget": cmd_budget,
     "add-batch": cmd_add_batch,
     "delete": cmd_delete,
     "restore": cmd_restore,
@@ -784,4 +848,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 

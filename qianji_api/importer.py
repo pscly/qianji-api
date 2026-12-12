@@ -117,6 +117,30 @@ def import_meta_from_client_db(client_db: str | Path = DEFAULT_QIANJI_DB) -> dic
     }
 
 
+def import_budgets_from_client_db(client_db: str | Path = DEFAULT_QIANJI_DB) -> list[dict[str, Any]]:
+    """读客户端的 user_budget 表。
+
+    上游 budget/list 的参数没能逆出来，但预算数据就在本地库里，直接读更方便。
+    """
+    src = Path(client_db)
+    if not src.exists():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        has = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_budget'"
+        ).fetchone()
+        if not has:
+            conn.close()
+            return []
+        rows = [dict(r) for r in conn.execute("SELECT * FROM user_budget").fetchall()]
+        conn.close()
+        return rows
+    except sqlite3.Error:
+        return []
+
+
 def import_from_client_db(
     client_db: str | Path = DEFAULT_QIANJI_DB,
     *,

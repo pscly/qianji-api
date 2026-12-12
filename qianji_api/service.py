@@ -31,6 +31,9 @@ from .analytics import (
 )
 from . import images
 from .balance import summarize_assets
+from .budget import month_bounds as budget_month_bounds
+from .budget import parse_typeinfo as budget_parse_typeinfo
+from .budget import summarize as budget_summarize
 from .client import AuthError, QianjiClient, QianjiError
 from .sign import hash_password
 from .store import Store
@@ -1229,10 +1232,20 @@ class QianjiService:
         只读到「客户端上次同步的快照」，要最新数据仍要走在线同步。
         顺便把账本/资产/分类的名称也读过来并写进 meta 缓存，否则仪表盘满屏 ID。
         """
-        from .importer import DEFAULT_QIANJI_DB, import_from_client_db, import_meta_from_client_db
+        from .importer import (
+            DEFAULT_QIANJI_DB,
+            import_budgets_from_client_db,
+            import_from_client_db,
+            import_meta_from_client_db,
+        )
 
         path = client_db or os.environ.get("QIANJI_CLIENT_DB") or str(DEFAULT_QIANJI_DB)
         result = import_from_client_db(path, store=self.store)
+
+        # 预算也一起导（上游 budget/list 参数没逆出来，本地库最可靠）
+        budget_rows = import_budgets_from_client_db(path)
+        budget_written = self.store.upsert_budgets(budget_rows) if budget_rows else 0
+        result["budgets_imported"] = budget_written
 
         meta_written = False
         try:
@@ -1468,6 +1481,63 @@ class QianjiService:
             "income": delta(cur["income"], prev["income"]),
             "count": delta(cur["count"], prev["count"]),
             "net": delta(cur["net"], prev["net"]),
+        }
+
+    def budgets(self, year: int | None = None, month: int | None = None,
+                book_id: int | None = None) -> dict[str, Any]:
+        """预算执行情况：预算额度 vs 当月实际支出。
+
+        数据来自客户端库导入的 budget 表；已用金额用本地账单实时算。
+        实测与客户端显示一致（小共享 2026-12：预算 3500，已用 1576.62）。
+        """
+        now = datetime.now(CN_TZ)
+        y = int(year or now.year)
+        m = int(month or now.month)
+        if not (1 <= m <= 12):
+            raise ValueError("month 必须是 1–12")
+
+        rows = self.store.all_budgets()
+        if not rows:
+            return {
+                "year": y, "month": m, "count": 0,
+                "total_budget": 0.0, "total_used": 0.0, "total_remaining": 0.0,
+                "total_used_pct": None, "items": [],
+                "hint": "还没有预算数据；用 import-local 从本机客户端库导入，"
+                        "或直接在钱迹 App 里设置预算后再导一次",
+            }
+
+        since, until = budget_month_bounds(y, m)
+        spent = self.store.month_spend_by_book(since, until)
+        result = budget_summarize(rows, spent, y, m)
+
+        if book_id is not None:
+            keep = [i for i in result["items"] if str(i["book_id"]) == str(book_id)]
+            tb = sum(i["budget"] for i in keep)
+            tu = sum(i["used"] for i in keep if "used" in i)
+            result["items"] = keep
+            result["count"] = len(keep)
+            result["total_budget"] = round(tb, 2)
+            result["total_used"] = round(tu, 2)
+            result["total_remaining"] = round(tb - tu, 2)
+            result["total_used_pct"] = round(tu / tb * 100, 1) if tb > 0 else None
+        return result
+
+    def budget_months(self) -> dict[str, Any]:
+        """有哪些月份设过预算，按时间升序（方便前端做月份切换）。"""
+        rows = self.store.all_budgets()
+        keys: list[tuple[int, int]] = []
+        for r in rows:
+            if str(r.get("type")) != "1":
+                continue
+            parsed = budget_parse_typeinfo(r.get("typeinfo"))
+            if parsed:
+                keys.append(parsed)
+        uniq = sorted(set(keys))
+        return {
+            # "2026-03" 形式，前端可直接当 option value
+            "months": [f"{y:04d}-{m:02d}" for y, m in uniq],
+            "raw": [f"{y},{m}" for y, m in uniq],
+            "count": len(uniq),
         }
 
     # ---------- 备份 ----------
