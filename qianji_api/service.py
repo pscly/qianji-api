@@ -30,6 +30,7 @@ from .analytics import (
     weekday_profile,
 )
 from . import images
+from .balance import summarize_assets
 from .client import AuthError, QianjiClient, QianjiError
 from .sign import hash_password
 from .store import Store
@@ -311,6 +312,10 @@ class QianjiService:
 
         return json.loads(rows["raw"]) if rows else None
 
+    def balance(self) -> dict[str, Any]:
+        """资产负债表：资产 / 负债 / 净资产拆分。"""
+        return summarize_assets(self.meta().get("assets") or [])
+
     def assets(self) -> list[dict[str, Any]]:
         # 上游 asset/list 必须带 status；返回体在 data.list
         data = self.call("asset", "list", {"status": 0}).get("data") or {}
@@ -522,19 +527,20 @@ class QianjiService:
 
     # ---------- 统计 ----------
 
-    def stats_overview(self, refresh: bool = False) -> dict[str, Any]:
+    def stats_overview(self, refresh: bool = False, book_id: int | None = None) -> dict[str, Any]:
         now = datetime.now(CN_TZ)
         month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
         year_start = int(now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
-        rows = self._range_rows(None, None, refresh=refresh)
+        rows = self._range_rows(None, None, book_id, refresh)
         month_rows = [b for b in rows if _as_int(b.get("time") or b.get("createtime")) >= month_start]
         year_rows = [b for b in rows if _as_int(b.get("time") or b.get("createtime")) >= year_start]
 
         asset_total = 0.0
+        balance: dict[str, Any] = {}
         try:
             # 走 meta 缓存（10 分钟），避免每次 overview 都打上游资产接口
-            for a in self.meta().get("assets") or []:
-                asset_total += _as_float(a.get("money"))
+            balance = summarize_assets(self.meta().get("assets") or [])
+            asset_total = balance.get("assets_total", 0.0)
         except QianjiError:
             asset_total = 0.0
 
@@ -544,6 +550,8 @@ class QianjiService:
             "this_month": summarize(month_rows),
             "this_year": summarize(year_rows),
             "assets_total": round(asset_total, 2),
+            "debt_total": balance.get("debt_total", 0.0),
+            "net_worth": balance.get("net_worth", 0.0),
             "cached_bills": len(rows),
             "last_sync_at": self.store.latest_synced_at(),
         }
@@ -598,18 +606,20 @@ class QianjiService:
         rows = self._range_rows(since, until, book_id, refresh)
         return {"items": daily_series(rows)}
 
-    def stats_trend(self, months: int = 12, refresh: bool = False) -> dict[str, Any]:
-        rows = self._range_rows(None, None, refresh=refresh)
+    def stats_trend(
+        self, months: int = 12, refresh: bool = False, book_id: int | None = None
+    ) -> dict[str, Any]:
+        rows = self._range_rows(None, None, book_id, refresh)
         return {"items": monthly_series(rows, months=months)}
 
-    def stats_weekday(self, refresh: bool = False) -> dict[str, Any]:
-        rows = self._range_rows(None, None, refresh=refresh)
+    def stats_weekday(self, refresh: bool = False, book_id: int | None = None) -> dict[str, Any]:
+        rows = self._range_rows(None, None, book_id, refresh)
         return {"items": weekday_profile(rows)}
 
-    def stats_insights(self, refresh: bool = False) -> dict[str, Any]:
+    def stats_insights(self, refresh: bool = False, book_id: int | None = None) -> dict[str, Any]:
         """记账习惯洞察：连续天数、环比、日均、最大单笔、异常支出。"""
         now = datetime.now(CN_TZ)
-        rows = self._range_rows(None, None, refresh=refresh)
+        rows = self._range_rows(None, None, book_id, refresh)
         month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
         prev_month_day = (now.replace(day=1) - timedelta(days=1)).replace(day=1)
         prev_start = int(prev_month_day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())

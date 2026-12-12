@@ -316,6 +316,16 @@
   .imgbadge{display:inline-block; margin-right:6px; font-size:10.5px; color:var(--brand);
     background:var(--brand-soft); border-radius:5px; padding:0 5px; vertical-align:1px; font-variant-numeric:tabular-nums}
 
+  /* 当前账本标记 */
+  .bookchip{display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:99px;
+    background:var(--brand-soft); color:var(--brand); font-size:12.5px; font-weight:500;
+    border:1px solid color-mix(in srgb, var(--brand) 28%, transparent); max-width:220px}
+  .bookchip .ico{font-size:11px; opacity:.8}
+  .bookchip .name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .bookchip .clear{background:none; border:none; color:inherit; cursor:pointer; opacity:.6;
+    font-size:14px; line-height:1; padding:0 0 0 2px}
+  .bookchip .clear:hover{opacity:1}
+
   /* 离线浏览提示条 */
   .offlinebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;
     margin-bottom:14px; padding:10px 14px; border-radius:var(--r);
@@ -519,6 +529,10 @@
         <div class="page-sub" id="pageSub">按条件筛选、查看与修改</div>
       </div>
       <div class="grow"></div>
+      <span class="bookchip" id="bookChip" style="display:none" title="当前账本（在筛选区可切换）">
+        <span class="ico">▤</span><span class="name"></span>
+        <button class="clear" id="bookChipClear" title="切回全部账本">×</button>
+      </span>
       <button class="btn" id="btnSync">同步最新</button>
       <button class="btn" id="btnRefresh">刷新</button>
       <button class="btn icon" id="btnTheme" title="单击切换 深/浅，双击跟随系统">◐</button>
@@ -531,7 +545,7 @@
           <div class="stat"><div class="k">本月支出</div><div class="v exp" id="cardExpense">—</div><div class="sub" id="cardExpenseSub"></div></div>
           <div class="stat"><div class="k">本月收入</div><div class="v inc" id="cardIncome">—</div><div class="sub" id="cardIncomeSub"></div></div>
           <div class="stat"><div class="k">本月结余</div><div class="v" id="cardNet">—</div><div class="sub">收入 − 支出</div></div>
-          <div class="stat"><div class="k">资产总额</div><div class="v" id="cardAssets">—</div><div class="sub">全部账户余额合计</div></div>
+          <div class="stat"><div class="k">资产总额</div><div class="v" id="cardAssets">—</div><div class="sub" id="cardAssetsSub">全部账户余额合计</div></div>
           <div class="stat"><div class="k">缓存账单</div><div class="v" id="cardCount">—</div><div class="sub">本地已同步条数</div></div>
         </section>
 
@@ -1211,6 +1225,47 @@ function applyMeta(meta){
   fillSelect($("fBook"), meta.books || [], "bookid", "name", "全部账本");
   fillSelect($("fCate"), (meta.categories || []).slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)), "id", "name", "全部分类");
   fillSelect($("fAsset"), meta.assets || [], "id", "name", "全部资产");
+  restoreActiveBook();
+}
+
+/* ---------- 当前账本：切换后全局生效，并记住选择 ---------- */
+function restoreActiveBook(){
+  const saved = localStorage.getItem("qj-book");
+  if (saved !== null && $("fBook")){
+    const has = [...$("fBook").options].some((o) => o.value === saved);
+    if (has) $("fBook").value = saved;
+  }
+  renderBookChip();
+}
+
+function activeBook(){
+  const v = $("fBook") ? $("fBook").value : "";
+  if (!v) return null;
+  const books = (state.meta && state.meta.books) || [];
+  return books.find((b) => String(b.bookid) === String(v)) || { bookid: v, name: v };
+}
+
+function renderBookChip(){
+  const box = $("bookChip");
+  if (!box) return;
+  const b = activeBook();
+  box.style.display = b ? "inline-flex" : "none";
+  if (b) box.querySelector(".name").textContent = b.name;
+}
+
+function setActiveBook(v){
+  if (!$("fBook")) return;
+  $("fBook").value = v || "";
+  localStorage.setItem("qj-book", $("fBook").value);
+  renderBookChip();
+}
+
+function onBookChange(){
+  setActiveBook($("fBook").value);
+  state.offset = 0;
+  const label = activeBook();
+  toast(label ? `已切到「${label.name}」` : "已切回全部账本", "ok");
+  refreshAll().catch(() => toast("切换账本失败", "err"));
 }
 async function loadTags(){
   try {
@@ -1318,7 +1373,12 @@ function renderTrendInto(elId, items){
 
 /* ---------- 数据 ---------- */
 async function loadTrend(){
-  try { renderTrendInto("trend", (await api("/api/v1/stats/trend?months=6")).items); }
+  try {
+    // 趋势要跟着当前账本走，否则切了账本图表还是全部账本的
+    const b = activeBook();
+    const q = b ? "?months=6&book_id=" + encodeURIComponent(b.bookid) : "?months=6";
+    renderTrendInto("trend", (await api("/api/v1/stats/trend" + q)).items);
+  }
   catch (e) { $("trend").innerHTML = `<div class="empty" style="padding:24px">趋势加载失败</div>`; }
 }
 async function loadSummary(){
@@ -1347,7 +1407,12 @@ async function loadBills(){
 }
 async function loadOverview(){
   try {
-    const r = await api("/api/v1/stats/overview");
+    // 顶部统计卡跟着当前账本走
+    const book = activeBook();
+    const url = book
+      ? "/api/v1/stats/overview?book_id=" + encodeURIComponent(book.bookid)
+      : "/api/v1/stats/overview";
+    const r = await api(url);
     state.overview = r;
     const m = r.this_month || {};
     $("cardExpense").textContent = money(m.expense);
@@ -1356,6 +1421,9 @@ async function loadOverview(){
     $("cardNet").textContent = (net >= 0 ? "+" : "-") + money(Math.abs(net));
     $("cardNet").style.color = net >= 0 ? "var(--income)" : "var(--expense)";
     $("cardAssets").textContent = money(r.assets_total);
+    $("cardAssetsSub").textContent = r.debt_total
+      ? `负债 ${money(r.debt_total)} · 净资产 ${money(r.net_worth)}`
+      : "全部账户余额合计";
     $("cardExpenseSub").textContent = `${m.count || 0} 笔`;
     $("cardIncomeSub").textContent = `${(r.this_month && r.this_month.by_type_count && r.this_month.by_type_count.income) || 0} 笔`;
     if (state.meta) state.meta.cached_total = r.cached_bills;
@@ -1392,8 +1460,16 @@ function renderBarRows(el, items, opts){
 }
 
 async function loadAnalysis(){
+  // 分析页也跟随当前账本
+  const bk = activeBook();
+  const bq = bk ? "book_id=" + encodeURIComponent(bk.bookid) : "";
+  const withBook = (path) => {
+    if (!bq) return path;
+    return path + (path.includes("?") ? "&" : "?") + bq;
+  };
+
   try {
-    const ins = await api("/api/v1/stats/insights");
+    const ins = await api(withBook("/api/v1/stats/insights"));
     $("inStreak").textContent = `${ins.streak_days} 天`;
     $("inDaily").textContent = money(ins.month_daily_avg);
     const mom = ins.mom_change_pct;
@@ -1421,7 +1497,7 @@ async function loadAnalysis(){
   try {
     const since = daysAgoStr(89);
     $("catRangeHint").textContent = `近 90 天`;
-    const r = await api(`/api/v1/stats/by-category?since=${since}`);
+    const r = await api(withBook(`/api/v1/stats/by-category?since=${since}`));
     const items = (r.items || []).filter((x) => Number(x.amount) > 0).slice(0, 10);
     renderBarRows($("catBars"), items, { valueKey: "amount", labelKey: "name" });
   } catch (e) { $("catBars").innerHTML = `<div class="empty" style="padding:20px">分类加载失败</div>`; }
@@ -1434,7 +1510,7 @@ async function loadAnalysis(){
   } catch (e) { $("assetBars").innerHTML = `<div class="empty" style="padding:20px">资产加载失败</div>`; }
 
   try {
-    const items = (await api("/api/v1/stats/weekday")).items || [];
+    const items = (await api(withBook("/api/v1/stats/weekday"))).items || [];
     const max = Math.max(...items.map((x) => x.expense || 0), 1);
     $("weekBars").innerHTML = items.map((x) => `<div class="col" title="${esc(x.name)} ${esc(money(x.expense))}">
       <div class="bar" style="height:${Math.max(2, Math.round((x.expense / max) * 84))}px"></div>
@@ -1442,7 +1518,7 @@ async function loadAnalysis(){
     </div>`).join("");
   } catch (e) { $("weekBars").innerHTML = `<div class="empty" style="padding:20px">加载失败</div>`; }
 
-  try { renderTrendInto("trend2", (await api("/api/v1/stats/trend?months=12")).items); }
+  try { renderTrendInto("trend2", (await api(withBook("/api/v1/stats/trend?months=12"))).items); }
   catch (e) { $("trend2").innerHTML = `<div class="empty" style="padding:20px">加载失败</div>`; }
 
   state.analysisLoaded = true;
@@ -1769,12 +1845,16 @@ $("quick").addEventListener("click", (ev) => {
 });
 
 const reload = () => { state.offset = 0; loadBills().catch((e) => toast("加载失败：" + e.message, "err")); };
-["fSince","fUntil","fBook","fType","fCate","fAsset","fTag","fMin","fMax"].forEach((id) => $(id).addEventListener("change", reload));
+["fSince","fUntil","fType","fCate","fAsset","fTag","fMin","fMax"].forEach((id) => $(id).addEventListener("change", reload));
+// 账本切换是「全局上下文」变化：除了重载列表，还要刷新统计与趋势，并记住选择
+$("fBook").addEventListener("change", onBookChange);
+$("bookChipClear").onclick = () => { $("fBook").value = ""; onBookChange(); };
 let qTimer = null;
 $("fQ").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(reload, 320); });
 
 $("btnReset").onclick = () => {
   ["fBook","fType","fCate","fAsset","fTag","fQ","fMin","fMax"].forEach((id) => { $(id).value = ""; });
+  setActiveBook("");
   $("quick").querySelectorAll(".chip").forEach((c) => c.classList.remove("on"));
   const first = $("quick").querySelector('[data-range="month"]');
   if (first) first.classList.add("on");
@@ -1815,4 +1895,5 @@ $("btnSync").onclick = async () => {
 </script>
 </body>
 </html>
+
 

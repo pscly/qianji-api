@@ -235,3 +235,115 @@ def test_meta_works_offline_without_login(tmp_path):
     assert ov["all_time"]["count"] == 6
     assert len(svc.export_rows(limit=5)) == 5
     assert svc.digest(limit=3)["summary"]["count"] == 6
+
+# ---------------- 账本维度 ----------------
+
+def test_stats_trend_respects_book_filter(tmp_path):
+    """切账本时趋势必须跟着变，否则图表永远是全部账本。"""
+    svc = QianjiService(str(tmp_path / "t.db"))
+    base = 1796000000
+    bills = []
+    for i in range(6):
+        bills.append({
+            "id": str(1900000000000000000 + i), "userid": "u", "type": 0,
+            "money": 100.0, "cateid": 1, "assetid": 2,
+            "bookid": -1 if i < 4 else 999, "time": base + i * 86400,
+            "createtime": base + i * 86400, "status": 1, "remark": f"r{i}",
+        })
+    svc.store.upsert_bills(bills)
+
+    all_rows = svc.stats_trend(months=60)["items"]
+    default_rows = svc.stats_trend(months=60, book_id=-1)["items"]
+    other_rows = svc.stats_trend(months=60, book_id=999)["items"]
+
+    total = sum(float(x["expense"]) for x in all_rows)
+    default_total = sum(float(x["expense"]) for x in default_rows)
+    other_total = sum(float(x["expense"]) for x in other_rows)
+    assert abs(total - 600.0) < 1e-6
+    assert abs(default_total - 400.0) < 1e-6
+    assert abs(other_total - 200.0) < 1e-6
+    assert abs(default_total + other_total - total) < 1e-6
+
+
+def test_stats_weekday_and_insights_accept_book(tmp_path):
+    svc = QianjiService(str(tmp_path / "t.db"))
+    base = 1796000000
+    svc.store.upsert_bills([
+        {"id": "1", "userid": "u", "type": 0, "money": 50.0, "cateid": 1, "assetid": 2,
+         "bookid": -1, "time": base, "createtime": base, "status": 1, "remark": "a"},
+        {"id": "2", "userid": "u", "type": 0, "money": 80.0, "cateid": 1, "assetid": 2,
+         "bookid": 999, "time": base + 86400, "createtime": base + 86400, "status": 1, "remark": "b"},
+    ])
+    w_all = svc.stats_weekday()
+    w_default = svc.stats_weekday(book_id=-1)
+    assert len(w_all["items"]) == 7
+    assert len(w_default["items"]) == 7
+    all_sum = sum(float(x["expense"]) for x in w_all["items"])
+    def_sum = sum(float(x["expense"]) for x in w_default["items"])
+    assert abs(all_sum - 130.0) < 1e-6
+    assert abs(def_sum - 50.0) < 1e-6
+
+    # insights 不能因为传了 book_id 就报错
+    ins = svc.stats_insights(book_id=999)
+    assert "streak_days" in ins or "month_expense" in ins or isinstance(ins, dict)
+
+# ---------------- 月度趋势窗口 ----------------
+
+def test_monthly_series_ends_at_current_month():
+    """趋势必须右端对齐当前月，中间空月补 0。
+
+    以前是「取数据里最后 N 个月」，账本很久没记账时会显示成几年前的
+    乱序月份，跟「最近 6 个月」的标题对不上。
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from qianji_api.analytics import monthly_series
+
+    CN = timezone(timedelta(hours=8))
+    now = datetime.now(CN)
+    # 只造两个月的数据：本月和 4 个月前
+    def ts(year, month, day=15):
+        return int(datetime(year, month, day, 12, tzinfo=CN).timestamp())
+
+    rows = [
+        {"type": 0, "money": 100, "time": ts(now.year, now.month)},
+        {"type": 0, "money": 50, "time": ts(now.year, now.month)},
+    ]
+    # 4 个月前
+    m4 = now.month - 4
+    y4 = now.year
+    while m4 <= 0:
+        m4 += 12
+        y4 -= 1
+    rows.append({"type": 0, "money": 30, "time": ts(y4, m4)})
+
+    series = monthly_series(rows, months=6)
+    assert len(series) == 6
+    # 右端必须是当前月
+    assert series[-1]["month"] == now.strftime("%Y-%m")
+    assert series[-1]["expense"] == 150
+    # 4 个月前那个月有 30
+    assert series[1]["expense"] == 30
+    # 中间空月补 0，不能断档
+    assert all("month" in x for x in series)
+    months = [x["month"] for x in series]
+    assert months == sorted(months)
+
+
+def test_monthly_series_excludes_older_data():
+    """窗口外的老数据不进结果，长度恒等于 months。"""
+    from qianji_api.analytics import monthly_series
+
+    rows = [{"type": 0, "money": 999, "time": 946656000}]  # 2000-01-01
+    series = monthly_series(rows, months=3)
+    assert len(series) == 3
+    assert all(x["expense"] == 0 for x in series)
+
+
+def test_monthly_series_zero_months_returns_all_buckets():
+    from qianji_api.analytics import monthly_series
+
+    rows = [{"type": 0, "money": 10, "time": 1796000000}]
+    series = monthly_series(rows, months=0)
+    assert len(series) == 1
+    assert series[0]["expense"] == 10

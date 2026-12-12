@@ -186,6 +186,12 @@ def daily_series(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def monthly_series(rows: Iterable[dict[str, Any]], months: int = 12) -> list[dict[str, Any]]:
+    """按月聚合支出/收入。
+
+    以**当前月份**为右端点，往前取 N 个月，中间没有数据的月份补 0。
+    早期实现是「取数据里最后 N 个月」，账本很久没记账时会显示成几年前的乱序月份，
+    和「最近 6 个月」这个标题对不上。
+    """
     buckets: dict[str, dict[str, Any]] = {}
     for b in rows:
         tcode = _i(b.get("type"))
@@ -199,8 +205,27 @@ def monthly_series(rows: Iterable[dict[str, Any]], months: int = 12) -> list[dic
         else:
             item["income"] = round(item["income"] + money, 2)
         item["count"] += 1
-    series = [buckets[k] for k in sorted(buckets)]
-    return series[-months:] if months else series
+
+    if not months:
+        return [buckets[k] for k in sorted(buckets)]
+
+    # 从当前月往前推 N 个月，保证连续、升序、且右端是本月
+    now = datetime.now(CN_TZ)
+    keys: list[str] = []
+    for back in range(months - 1, -1, -1):
+        y, m = now.year, now.month - back
+        while m <= 0:
+            m += 12
+            y -= 1
+        keys.append(f"{y:04d}-{m:02d}")
+
+    earliest = keys[0]
+    out: list[dict[str, Any]] = []
+    for k in keys:
+        out.append(buckets.get(k) or {"month": k, "expense": 0.0, "income": 0.0, "count": 0})
+    # 比窗口更早的数据不显示（保持「最近 N 个月」的语义）
+    _ = earliest
+    return out
 
 
 def weekday_profile(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

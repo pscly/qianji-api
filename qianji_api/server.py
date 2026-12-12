@@ -93,7 +93,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.1.4",
+    version="4.2.0",
     lifespan=lifespan,
 )
 
@@ -476,8 +476,11 @@ def digest(
 
 
 @app.get(f"{V1}/stats/overview", tags=["统计"], summary="总览：本月/本年/累计 + 资产总额", dependencies=[Auth])
-def stats_overview(refresh: bool = Query(False)):
-    return {"ok": True, **get_service().stats_overview(refresh=refresh)}
+def stats_overview(
+    refresh: bool = Query(False),
+    book_id: int | None = Query(None, description="只看某个账本（不传=全部）"),
+):
+    return {"ok": True, **get_service().stats_overview(refresh=refresh, book_id=book_id)}
 
 
 @app.get(f"{V1}/stats/monthly", tags=["统计"], summary="某月汇总（含分类与每日明细）", dependencies=[Auth])
@@ -531,19 +534,26 @@ def stats_daily(
 @app.get(f"{V1}/stats/trend", tags=["统计"], summary="月度趋势", dependencies=[Auth])
 def stats_trend(
     months: int = Query(12, ge=1, le=120, description="返回最近几个月"),
+    book_id: int | None = Query(None, description="只看某个账本"),
     refresh: bool = Query(False),
 ):
-    return {"ok": True, **get_service().stats_trend(months=months, refresh=refresh)}
+    return {"ok": True, **get_service().stats_trend(months=months, refresh=refresh, book_id=book_id)}
 
 
 @app.get(f"{V1}/stats/weekday", tags=["统计"], summary="按星期分布", dependencies=[Auth])
-def stats_weekday(refresh: bool = Query(False)):
-    return {"ok": True, **get_service().stats_weekday(refresh=refresh)}
+def stats_weekday(
+    refresh: bool = Query(False),
+    book_id: int | None = Query(None, description="只看某个账本"),
+):
+    return {"ok": True, **get_service().stats_weekday(refresh=refresh, book_id=book_id)}
 
 
 @app.get(f"{V1}/stats/insights", tags=["统计"], summary="记账洞察：连续天数/环比/日均/最大单笔/异常支出", dependencies=[Auth])
-def stats_insights(refresh: bool = Query(False)):
-    return {"ok": True, **get_service().stats_insights(refresh=refresh)}
+def stats_insights(
+    refresh: bool = Query(False),
+    book_id: int | None = Query(None, description="只看某个账本"),
+):
+    return {"ok": True, **get_service().stats_insights(refresh=refresh, book_id=book_id)}
 
 
 @app.get(f"{V1}/stats/filtered", tags=["统计"], summary="当前筛选条件下的收支小结", dependencies=[Auth])
@@ -589,6 +599,15 @@ def books_v1():
 @app.get(f"{V1}/assets", tags=["元数据"], summary="资产列表（含各资产余额）", dependencies=[Auth])
 def assets_v1():
     return {"ok": True, "items": get_service().assets()}
+
+
+@app.get(f"{V1}/balance", tags=["统计"], summary="资产负债表（资产/负债/净资产）", dependencies=[Auth])
+def balance_v1():
+    """按 type 区分资金账户与信用账户，并尊重 incount（是否计入总资产）。
+
+    以前 assets_total 只是把 money 直接相加，被排除的账户也算进去、负债和资产混在一起。
+    """
+    return {"ok": True, **get_service().balance()}
 
 
 @app.get(f"{V1}/categories", tags=["元数据"], summary="分类列表", dependencies=[Auth])
@@ -947,6 +966,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
 
 
 
