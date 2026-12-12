@@ -58,3 +58,7 @@ _*.py
 _*.js
 _*.mjs
 
+
+# 预算导出临时文件
+budget_export.json
+
