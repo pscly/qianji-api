@@ -1428,6 +1428,35 @@ async function loadBills(){
   $("btnCsv").href = "/api/v1/export?" + qs(p);
   await loadSummary();
 }
+/** 本月支出与上月同期的对比，显示在统计卡副标题里。 */
+async function loadCompare(){
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  const since = `${now.getFullYear()}-${p(now.getMonth() + 1)}-01`;
+  const until = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  const book = activeBook();
+  const q = new URLSearchParams({ since, until });
+  if (book) q.set("book_id", book.bookid);
+  try {
+    const c = await api("/api/v1/compare?" + q.toString());
+    const e = c.expense || {};
+    const el = $("cardExpenseSub");
+    if (!el) return;
+    let text = `${state.overview && state.overview.this_month ? state.overview.this_month.count || 0 : 0} 笔`;
+    if (e.pct !== null && e.pct !== undefined && e.previous > 0){
+      const arrow = e.diff > 0 ? "↑" : (e.diff < 0 ? "↓" : "→");
+      const color = e.diff > 0 ? "var(--expense)" : (e.diff < 0 ? "var(--income)" : "var(--muted)");
+      text += ` · 较上期 <span style="color:${color}">${arrow}${Math.abs(e.pct)}%</span>`;
+    } else if (e.previous === 0 && e.current > 0){
+      text += " · 上期无支出";
+    }
+    el.innerHTML = text;
+    el.title = `本期 ${e.current} / 上期 ${e.previous}（${c.previous_range.since} ~ ${c.previous_range.until}）`;
+  } catch (e) {
+    // 环比失败不影响主卡片
+  }
+}
+
 async function loadOverview(){
   try {
     // 顶部统计卡跟着当前账本走
@@ -1450,6 +1479,7 @@ async function loadOverview(){
     $("cardExpenseSub").textContent = `${m.count || 0} 笔`;
     $("cardIncomeSub").textContent = `${(r.this_month && r.this_month.by_type_count && r.this_month.by_type_count.income) || 0} 笔`;
     if (state.meta) state.meta.cached_total = r.cached_bills;
+    loadCompare();   // 环比单独拉，不阻塞主卡片
     $("cardCount").textContent = r.cached_bills;
     const syncTxt = r.last_sync_at ? tsText(r.last_sync_at) : "—";
     $("syncInfo").textContent = `缓存 ${r.cached_bills} 条 · ${r.month}`;
