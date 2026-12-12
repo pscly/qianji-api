@@ -191,6 +191,19 @@ function ok(cond, name, extra) {
   ok((await page.locator("#trend2 .col").count()) >= 1, "12 月趋势已渲染");
   await page.screenshot({ path: path.join(OUT, "analysis-1440.png"), fullPage: true });
 
+  /* ---------- 预算页 ---------- */
+  await page.locator('.navitem[data-page="budget"]').click();
+  await page.waitForTimeout(2000);
+  ok(await page.locator("#page-budget").isVisible(), "切到预算页可见");
+  const budgetText = await page.locator("#budgetBody").innerText();
+  const budgetHasData = /\d/.test(budgetText) && !budgetText.includes("加载中");
+  ok(budgetHasData, "预算页有内容（数据或空状态引导）", budgetText.slice(0, 60));
+  if (budgetHasData && !budgetText.includes("还没有预算数据")){
+    ok(/[\d,]+\.\d{2}/.test(budgetText), "预算页显示金额", budgetText.slice(0, 60));
+  }
+  const monthOpts = await page.locator("#budgetMonth option").count();
+  ok(monthOpts >= 1, "月份下拉有选项（或无预算占位）", "opts=" + monthOpts);
+
   /* ---------- 操作历史页 ---------- */
   await page.locator('.navitem[data-page="history"]').click();
   await page.waitForTimeout(1500);

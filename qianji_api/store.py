@@ -105,17 +105,31 @@ class Store:
         self._all_conns: list[sqlite3.Connection] = []
         self._conn_lock = threading.Lock()
 
-        # 建库/建表只在启动时做一次
+        # journal_mode 是**持久化**的库属性，只需设一次。
+        # 每建一个连接都执行 PRAGMA journal_mode=WAL 在多线程并发下会争抢
+        # 文件锁，偶发 `unable to open database file`（实测出现过 500）。
+        boot = sqlite3.connect(self.path, timeout=15.0)
+        try:
+            boot.execute("PRAGMA journal_mode=WAL")
+            boot.execute("PRAGMA synchronous=NORMAL")
+            boot.executescript(SCHEMA)
+            boot.commit()
+        finally:
+            boot.close()
+
         conn = self.conn
-        conn.executescript(SCHEMA)
-        conn.commit()
+        conn.execute("PRAGMA busy_timeout=15000")
 
     def _connect(self) -> sqlite3.Connection:
+        """新建连接。
+
+        只设与连接相关的参数；journal_mode 在 __init__ 里统一设好，
+        这里再设一次会在并发下抢锁。
+        """
         conn = sqlite3.connect(self.path, check_same_thread=False, timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         with self._conn_lock:
             self._all_conns.append(conn)
         return conn

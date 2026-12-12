@@ -621,3 +621,46 @@ def test_digest_without_range_has_no_previous(tmp_path):
     svc = _mk_month_bills(tmp_path, [(2026, 12, 10.0)])
     d = svc.digest()
     assert "previous" not in d
+
+# ---------------- WAL 设置的并发安全 ----------------
+
+def test_many_connections_do_not_fail(tmp_path):
+    """每个线程建连接时不能再去设 journal_mode。
+
+    早期的 _connect() 每次都执行 PRAGMA journal_mode=WAL，多线程并发建连时
+    会抢文件锁，偶发 `sqlite3.OperationalError: unable to open database file`，
+    在浏览器里表现为随机 500（实测出现在 /api/v1/audit）。
+    """
+    import threading
+
+    from qianji_api.store import Store
+
+    st = Store(str(tmp_path / "t.db"))
+    errors: list[str] = []
+
+    def worker(_):
+        try:
+            for _ in range(20):
+                st.count_bills()
+                st.count_audit()
+                st.all_budgets()
+                st.dimension_summary()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{type(e).__name__}: {e}")
+
+    ts = [threading.Thread(target=worker, args=(i,)) for i in range(12)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+
+    assert not errors, f"并发访问出错：{errors[:3]}"
+
+
+def test_wal_mode_is_enabled_once(tmp_path):
+    """库确实处于 WAL 模式（启动时设过一次）。"""
+    from qianji_api.store import Store
+
+    st = Store(str(tmp_path / "t.db"))
+    mode = st.conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert str(mode).lower() == "wal"
