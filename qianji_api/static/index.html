@@ -533,6 +533,7 @@
         <span class="ico">▤</span><span class="name"></span>
         <button class="clear" id="bookChipClear" title="切回全部账本">×</button>
       </span>
+      <button class="btn primary" id="btnAdd">＋ 记一笔</button>
       <button class="btn" id="btnSync">同步最新</button>
       <button class="btn" id="btnRefresh">刷新</button>
       <button class="btn icon" id="btnTheme" title="单击切换 深/浅，双击跟随系统">◐</button>
@@ -1672,6 +1673,99 @@ async function boot(){
 boot();
 
 /* ---------- 编辑 ---------- */
+/* ---------- 新增账单 ---------- */
+function openAdd(){
+  if (offlineGuard()) return;
+  const meta = state.meta || {};
+  const book = activeBook();
+  const bookId = book ? book.bookid : -1;
+  // 分类必须属于目标账本
+  const cats = (meta.categories || []).filter((c) => String(c.bookid) === String(bookId) && Number(c.type) === 0);
+  const assets = meta.assets || [];
+  if (!cats.length){ toast("当前账本没有可用分类，先切到有数据的账本", "err"); return; }
+  if (!assets.length){ toast("没有可用资产", "err"); return; }
+
+  openModal(`
+    <h3>记一笔</h3>
+    <div class="grid2">
+      <div class="field"><label for="aMoney">金额</label><input id="aMoney" type="number" step="0.01" placeholder="0.00" autofocus></div>
+      <div class="field"><label for="aType">类型</label><select id="aType">
+        ${[0,1,2,3].map((t) => `<option value="${t}">${esc(typeLabel(t))}</option>`).join("")}
+      </select></div>
+      <div class="field"><label for="aTime">时间</label><input id="aTime" type="datetime-local" value="${esc(tsToLocalInput(Math.floor(Date.now()/1000)))}"></div>
+      <div class="field"><label for="aCate">分类</label><select id="aCate">
+        ${cats.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}
+      </select></div>
+      <div class="field"><label for="aAsset">资产</label><select id="aAsset">
+        ${assets.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
+      </select></div>
+      <div class="field"><label for="aTags">标签（英文逗号分隔）</label><input id="aTags" placeholder="可选"></div>
+      <div class="field full"><label for="aRemark">备注</label><input id="aRemark" placeholder="可选"></div>
+    </div>
+    <div class="hint">账本：${esc(book ? book.name : "日常账本")}　分类只列出该账本的，避免记到别的账本去。</div>
+    <div class="actions">
+      <button class="btn" id="aCancel">取消</button>
+      <button class="btn primary" id="aSave">保存</button>
+    </div>`);
+
+  $("aCancel").onclick = closeModal;
+  $("mask").onclick = closeModal;
+  $("aType").onchange = () => {
+    const t = Number($("aType").value);
+    const list = (meta.categories || []).filter((c) => String(c.bookid) === String(bookId) && Number(c.type) === t);
+    // 新增表单不要「全部分类」这种空选项
+    $("aCate").innerHTML = list.length
+      ? list.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")
+      : `<option value="">（该类型下没有分类）</option>`;
+  };
+  $("aMoney").onkeydown = (e) => { if (e.key === "Enter") $("aSave").click(); };
+  $("aSave").onclick = () => saveNew(bookId);
+}
+
+async function saveNew(bookId){
+  const amount = Number($("aMoney").value);
+  if (!Number.isFinite(amount) || amount <= 0){ toast("金额要大于 0", "err"); return; }
+  if (!$("aCate").value){ toast("请选择分类", "err"); return; }
+
+  const body = {
+    money: amount,
+    cateid: Number($("aCate").value),
+    assetid: Number($("aAsset").value),
+    type: Number($("aType").value),
+    book_id: Number(bookId),
+    remark: $("aRemark").value.trim(),
+  };
+  if ($("aTime").value){
+    body.bill_time = Math.floor(new Date($("aTime").value).getTime() / 1000);
+  }
+  const tags = $("aTags").value.split(",").map((s) => s.trim()).filter(Boolean);
+  if (tags.length) body.tags = tags;
+
+  // 先 dry-run 让用户确认，和修改流程保持一致
+  let preview;
+  try { preview = await api("/api/v1/bills?dry_run=true", { method: "POST", body: JSON.stringify(body) }); }
+  catch (e) { toast("预览失败：" + e.message, "err"); return; }
+  const w = preview.would_create || {};
+  const rows = [
+    ["金额", money(w.money)],
+    ["类型", typeLabel(w.type)],
+    ["时间", tsText(w.time)],
+    ["分类", ($("aCate").selectedOptions[0] || {}).text || w.cateid],
+    ["资产", ($("aAsset").selectedOptions[0] || {}).text || w.assetid],
+    ["备注", w.remark || "—"],
+  ].map(([k, v]) => `<div><span class="k">${esc(k)}</span>　<span class="n">${esc(v)}</span></div>`).join("");
+
+  const ok = await confirmDialog("确认新增这笔账单？", "", "确认保存", false, `<div class="diffbox">${rows}</div>`);
+  if (!ok) return;
+
+  try {
+    const r = await api("/api/v1/bills", { method: "POST", body: JSON.stringify(body) });
+    closeModal();
+    toast(`已新增 ${r.id}`, "ok");
+    await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
+  } catch (e) { toast("新增失败：" + e.message, "err"); }
+}
+
 function openEdit(bill){
   const meta = state.meta || {};
   const cats = (meta.categories || []).filter((c) => Number(c.type) === Number(bill.type) || Number(bill.type) > 1);
@@ -1899,6 +1993,8 @@ $("btnRefresh").onclick = async () => {
   } catch (e) { toast("刷新失败：" + e.message, "err"); }
   finally { $("btnRefresh").disabled = false; }
 };
+
+$("btnAdd").onclick = openAdd;
 
 $("btnSync").onclick = async () => {
   if (offlineGuard()) return;

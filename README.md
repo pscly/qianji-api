@@ -21,13 +21,15 @@
 | 账单查询 | 多条件筛选（时间/账本/类型/分类/资产/标签/关键词/金额区间）、排序、分页、字段裁剪 |
 | 统计聚合 | 总览、月度、分类、资产、标签、每日、月度趋势、星期分布、记账洞察 |
 | 账单修改 | 单笔 / 批量修改，**支持 dry-run 预览**，改错可**撤销** |
+| **账单新增** | 单笔 / 批量新增，带 dry-run 预览；自动生成 19 位 ID |
+| **账单删除** | 单笔 / 批量删除，记审计，**可从删除审计恢复** |
 | **凭证图片** | 三种尺寸直链 + 本地缓存代理，网页里可直接看大图 |
 | **导出** | csv / json / jsonl / md 四种格式，可按任意筛选条件导出 |
 | 审计与备份 | 每次修改留 before/after 快照；每日自动备份，可从备份恢复 |
 | **命令行** | 全部接口都有 CLI，`--json` 输出，方便脚本与 AI 调用 |
 | 页面 | 账单台（三页）+ API 文档站 + Swagger |
 
-不支持新建账单和删除账单——按需求只做查询与修改。
+查询、修改、**新增**、**删除**、备份、导出全都有对应的接口与 CLI，方便直接接 AI。
 
 ## 快速开始
 
@@ -196,6 +198,11 @@ GET    /api/v1/export              导出（csv / json / jsonl / md）
 GET    /api/v1/export/csv          [兼容] 只导出 CSV
 POST   /api/v1/auth/session        用访问密钥换 HttpOnly Cookie（浏览器取图用）
 DELETE /api/v1/auth/session        清除该 Cookie
+POST   /api/v1/bills               新增一笔（?dry_run=true 预览）
+POST   /api/v1/bills/batch-create  批量新增
+DELETE /api/v1/bills/{id}          删除一笔（?dry_run=true 预览）
+POST   /api/v1/bills/batch-delete  批量删除
+POST   /api/v1/bills/{id}/restore  恢复被删除的账单
 POST   /api/v1/import/local        从本机客户端库离线导入
 POST   /api/v1/backup              立即备份；GET 列备份；POST /{name}/restore 恢复
 POST   /api/v1/raw/{ctrl}/{act}    透传任意上游接口
@@ -228,6 +235,12 @@ python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
 python -m qianji_api export --format jsonl -o all.jsonl
 python -m qianji_api images <账单ID> --style origin --download
 python -m qianji_api sync
+python -m qianji_api add --money 25.5 --cateid 41793735 --assetid 1743872302548 --remark 午饭
+python -m qianji_api add --money 25.5 --cateid 41 --assetid 17 --dry-run   # 只预览
+python -m qianji_api add-batch 账单.json           # 批量新增（- 读 stdin）
+python -m qianji_api delete --id 1797092787580000001
+python -m qianji_api delete --ids id1,id2
+python -m qianji_api restore 1797092787580000001   # 恢复被删的
 python -m qianji_api import-local                  # 从本机客户端库离线导入
 python -m qianji_api backup --list                 # 备份列表（不带 --list 就是立即备份）
 python -m qianji_api serve --port 50011
@@ -268,6 +281,25 @@ python -m qianji_api import-local --path "C:\...\qianjiapp.db"
 愿意用就点，不想暴露就设 `QIANJI_API_KEY` 或在网页上登录真账号——登录后这个入口不再出现。
 
 > 读的是客户端**上次同步的快照**，不是实时数据。容器里默认没有这个文件，需要把目录挂进去再配 `QIANJI_CLIENT_DB`。
+
+## 新增与删除
+
+之前只做查询与修改，现在补齐了写入闭环：
+
+**新增** `POST /api/v1/bills`（必填 money / cateid / assetid）
+
+- 自动生成 19 位 ID，`status` 自动置 2 提交
+- `?dry_run=true` 只预览，不写上游
+- 批量：`POST /api/v1/bills/batch-create`（最多 200 条，逐条提交、失败单列）
+- 分类必须属于目标账本——钱迹每个账本各有一套分类，同名但 ID 不同
+
+**删除** `DELETE /api/v1/bills/{id}`
+
+- 逆向确认：删除通道是 `bill/syncall` 里的 **`dellist`**，改 `status` 无效
+- 批量：`POST /api/v1/bills/batch-delete`
+- 删除会记审计，之后可用 `POST /api/v1/bills/{id}/restore` 从审计重建
+
+网页顶部有「＋ 记一笔」，保存前弹确认预览，分类只列当前账本的。
 
 ## 资产负债与账本
 
@@ -368,3 +400,6 @@ qianji_api/
 ## License
 
 MIT
+
+
+

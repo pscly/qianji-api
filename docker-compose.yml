@@ -1,7 +1,7 @@
 services:
   qianji-api:
     build: .
-    image: qianji-api:4.2.0
+    image: qianji-api:4.3.0
     container_name: qianji-api
     restart: unless-stopped
     ports:
@@ -30,6 +30,7 @@ services:
       QIANJI_PASSWORD: ${QIANJI_PASSWORD:-}
     volumes:
       - ./data:/data
+
 
 
 

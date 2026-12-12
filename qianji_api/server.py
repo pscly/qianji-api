@@ -93,7 +93,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.2.0",
+    version="4.3.0",
     lifespan=lifespan,
 )
 
@@ -170,6 +170,40 @@ class BatchBody(BaseModel):
 
 class RawBody(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
+
+
+class BillCreate(BaseModel):
+    """新增账单。必填 money / cateid / assetid，其余走默认值。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    money: float = Field(..., gt=0, description="金额，必须大于 0")
+    cateid: int = Field(..., description="分类 ID（必须属于目标账本）")
+    assetid: int = Field(..., description="资产 ID")
+    type: int = Field(0, ge=0, le=11, description="0支出 1收入 2转账 3不计入")
+    book_id: int | None = Field(None, description="账本 ID，默认 -1（日常账本）")
+    bill_time: str | int | None = Field(None, description="账单时间，默认现在")
+    remark: str = Field("", max_length=500, description="备注，最长 500 字")
+    tags: list[str] | None = Field(None, max_length=20, description="标签名列表")
+    images: list[str] | None = Field(None, description="凭证图片 key 列表")
+    id: str | None = Field(None, description="指定账单 ID；不填自动生成 19 位")
+    dry_run: bool | None = Field(None, description="true 只预览；等价于 ?dry_run=true")
+
+
+class BatchCreateBody(BaseModel):
+    """批量新增。extra=forbid，字段写错直接 422。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[BillCreate] = Field(..., description="账单列表，最多 200 条")
+    dry_run: bool | None = Field(None, description="true 只预览")
+
+
+class BatchDeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(..., description="要删除的账单 ID 列表，最多 200 条")
+    dry_run: bool | None = Field(None, description="true 只预览")
 
 
 # ---------------- 异常 ----------------
@@ -623,6 +657,78 @@ def tags_v1():
 # ---------------- v1: 修改 ----------------
 
 
+@app.post(f"{V1}/bills", tags=["账单新增"], summary="新增一笔账单", dependencies=[Auth])
+def create_bill_v1(
+    response: Response,
+    body: BillCreate,
+    dry_run: bool = Query(False, description="true 只预览将提交的内容，不写上游"),
+):
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
+    body_dry = bool(data.pop("dry_run", None))
+    use_dry = dry_run or body_dry
+    try:
+        result = get_service().create_bill(data, dry_run=use_dry)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    # 预览没有创建资源，不该回 201
+    if not use_dry:
+        response.status_code = 201
+    return {"ok": True, **result}
+
+
+@app.post(f"{V1}/bills/batch-create", tags=["账单新增"], summary="批量新增账单", dependencies=[Auth])
+def batch_create_v1(
+    body: BatchCreateBody,
+    dry_run: bool = Query(False, description="true 只预览"),
+):
+    items = []
+    for it in body.items:
+        d = it.model_dump(exclude_unset=True, exclude_none=True)
+        d.pop("dry_run", None)
+        items.append(d)
+    try:
+        return {"ok": True, **get_service().batch_create(items, dry_run=dry_run or bool(body.dry_run))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete(f"{V1}/bills/{{bill_id}}", tags=["账单新增"], summary="删除一笔账单", dependencies=[Auth])
+def delete_bill_v1(
+    bill_id: str,
+    dry_run: bool = Query(False, description="true 只预览要删的内容"),
+):
+    try:
+        return {"ok": True, **get_service().delete_bill(bill_id, dry_run=dry_run)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(f"{V1}/bills/batch-delete", tags=["账单新增"], summary="批量删除账单", dependencies=[Auth])
+def batch_delete_v1(
+    body: BatchDeleteBody,
+    dry_run: bool = Query(False, description="true 只预览"),
+):
+    try:
+        return {"ok": True, **get_service().batch_delete(body.ids, dry_run=dry_run or bool(body.dry_run))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post(
+    f"{V1}/bills/{{bill_id}}/restore",
+    tags=["账单新增"],
+    summary="恢复被删除的账单（从删除审计重建）",
+    dependencies=[Auth],
+)
+def restore_bill_v1(bill_id: str, dry_run: bool = Query(False)):
+    try:
+        return {"ok": True, **get_service().undo_delete(bill_id, dry_run=dry_run)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.patch(f"{V1}/bills/{{bill_id}}", tags=["账单修改"], summary="修改单笔账单（只传要改的字段）", dependencies=[Auth])
 def patch_bill(
     bill_id: str,
@@ -966,6 +1072,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 

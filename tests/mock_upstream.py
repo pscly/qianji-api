@@ -134,19 +134,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"ec": 200, "em": "", "data": {"books": BOOKS}})
 
         if route == "bill/syncall":
-            # 真实上游的关键行为：status 不是 2 就静默忽略（返回 200 但什么都没改）
+            # 真实上游的关键行为：
+            # - changelist 里 status 不是 2 就静默忽略（返回 200 但什么都没改）
+            # - 不存在的 id + status=2 会被当成**新建**，回 new_ids
+            # - 删除走 dellist，回 del_ids
             raw_v = (params.get("v") or [""])[0]
             try:
                 payload = json.loads(raw_v)
-                changelist = json.loads(payload["bills"]["changelist"])
-                if isinstance(changelist, str):
-                    changelist = json.loads(changelist)
+                changelist = payload["bills"].get("changelist") or "[]"
+                changelist = json.loads(changelist) if isinstance(changelist, str) else changelist
+                dellist = payload["bills"].get("dellist") or "[]"
+                dellist = json.loads(dellist) if isinstance(dellist, str) else dellist
             except Exception:
                 return self._send({"ec": 9002, "em": "请求错误", "data": {}})
 
             updated_ids: list[str] = []
+            new_ids: list[str] = []
             ignored_ids: list[str] = []
             seen_status: list[Any] = []
+
             for item in changelist:
                 bid = str(item.get("id"))
                 st = item.get("status")
@@ -156,20 +162,43 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 target = next((b for b in BILLS if str(b["id"]) == bid), None)
                 if target is None:
+                    # 新账单
+                    stored = {k: v for k, v in item.items() if k != "status"}
+                    stored["status"] = 1
+                    BILLS.append(stored)
+                    new_ids.append(bid)
                     continue
                 for k in ("remark", "money", "type", "cateid", "assetid", "bookid", "time"):
                     if k in item:
                         target[k] = item[k]
                 updated_ids.append(bid)
 
+            del_ids: list[str] = []
+            for raw_id in dellist:
+                bid = str(raw_id)
+                idx = next((i for i, b in enumerate(BILLS) if str(b["id"]) == bid), None)
+                if idx is not None:
+                    BILLS.pop(idx)
+                    del_ids.append(bid)
+
             STATE["last_syncall_status"] = seen_status
             STATE["last_syncall_updated"] = updated_ids
+            STATE["last_syncall_new"] = new_ids
+            STATE["last_syncall_del"] = del_ids
             STATE["last_syncall_ignored"] = ignored_ids
             return self._send(
                 {
                     "ec": 200,
                     "em": "",
-                    "data": {"sync_result": {"bill": {"update_ids": updated_ids}}},
+                    "data": {
+                        "sync_result": {
+                            "bill": {
+                                "update_ids": updated_ids,
+                                "new_ids": new_ids,
+                                "del_ids": del_ids,
+                            }
+                        }
+                    },
                 }
             )
 

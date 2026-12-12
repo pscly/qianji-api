@@ -177,7 +177,7 @@
       </div>
     </div>
     <div class="ver">
-      <span class="tag">v4.2.0</span>
+      <span class="tag">v4.3.0</span>
       <span class="tag">REST</span>
       <span class="tag">JSON</span>
     </div>
@@ -361,6 +361,10 @@ python -m qianji_api status --base http://192.168.1.10:50011 --api-key &lt;key&g
           <tr><td><code>login --email … --password …</code></td><td>登录钱迹账号</td></tr>
           <tr><td><code>logout</code></td><td>登出并清空本地凭据</td></tr>
           <tr><td><code>sync [--full]</code></td><td>同步账单</td></tr>
+          <tr><td><code>add --money 25.5 --cateid 41 --assetid 17 --remark 午饭</code></td><td>新增一笔（加 --dry-run 预览）</td></tr>
+          <tr><td><code>add-batch 账单.json</code></td><td>从 JSON 文件批量新增（- 读 stdin）</td></tr>
+          <tr><td><code>delete --id …</code> / <code>--ids a,b</code></td><td>删除一笔 / 多笔</td></tr>
+          <tr><td><code>restore &lt;账单ID&gt;</code></td><td>恢复被删除的账单</td></tr>
           <tr><td><code>import-local [--path …]</code></td><td>从本机客户端库离线导入</td></tr>
           <tr><td><code>backup [--list]</code></td><td>立即备份 / 看备份列表</td></tr>
           <tr><td><code>bills [--month 2026-12] [--type 0] [--limit 20] [--json]</code></td><td>查询账单</td></tr>
@@ -468,8 +472,8 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
         <li><code>money</code> 必须大于 0；<code>type</code> 必须在 0–11 之间；<code>remark</code> 最长 500 字；<code>tags</code> 最多 20 个。</li>
         <li>修改是「读整条 → 改字段 → 整条提交上游」，未提交的字段（图片、报销信息）会原样保留。</li>
         <li>批量修改单次最多 200 条；<code>tags</code> 传 <code>[]</code> 表示清空标签。</li>
-        <li>本服务<b>不提供新建账单与删除账单</b>，只做查询与修改。</li>
-        <li>分类<b>按账本隔离</b>：<code>/api/v1/meta</code> 已合并所有账本的分类，直接用它的 <code>category_names</code> 做 ID→名称映射。</li>
+        <li>支持<b>新增与删除</b>：新增后 <code>status</code> 会自动置 2 提交，删除走 <code>dellist</code> 并记审计，之后可用 <code>restore</code> 恢复。</li>
+        <li>分类<b>按账本隔离</b>：<code>/api/v1/meta</code> 已合并所有账本的分类，直接用它的 <code>category_names</code> 做 ID→名称映射。新增账单时 <code>cateid</code> 必须属于目标账本（同名分类在不同账本是不同 ID）。</li>
         <li>账单 ID 是 19 位整数，按 JSON number 传给前端会丢精度，所以一律字符串。</li>
         <li><b>图片必须带样式后缀</b>：账单里的 <code>images</code> 是七牛私有桶的 key，直接拼 <code>http://billimg.qianjiapp.com/&lt;key&gt;</code> 会返回 <code>401 download token is necessary</code>。加上 <code>!webpsmall240</code> / <code>!webpmd640</code> / <code>!webporigin</code> 才能访问。用 <code>/api/v1/image/{key}</code> 代理最省事。</li>
         <li>旧版路径（<code>/bills</code>、<code>/summary</code>、<code>/sync</code>、<code>/api/{ctrl}/{act}</code>）仍可用，已标记 deprecated。</li>
@@ -482,6 +486,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.3.0</code></td><td>新增<b>账单新增与删除</b>：<code>POST /api/v1/bills</code>（含 dry-run 预览）、<code>batch-create</code>、<code>DELETE /bills/{id}</code>、<code>batch-delete</code>、<code>POST /bills/{id}/restore</code>（从删除审计重建）。逆向确认删除通道是 <code>bill/syncall</code> 的 <b>dellist</b>（改 status 无效）。CLI 增加 <code>add</code> / <code>add-batch</code> / <code>delete</code> / <code>restore</code>；网页顶部加「记一笔」，带确认预览且分类只列当前账本的。</td></tr>
           <tr><td><code>v4.2.0</code></td><td>新增 <code>/api/v1/balance</code> 资产负债表：按 <code>type</code> 区分资金账户与信用账户、尊重 <code>incount</code>（是否计入总资产），给出资产 / 负债 / 净资产与信用卡额度使用率；<code>overview</code> 增加 <code>debt_total</code> / <code>net_worth</code>。新增<b>当前账本上下文</b>：切换后顶部标记、统计卡、趋势图、分析页全部跟随并记住选择。修：月度趋势取的是「数据里最后 N 个月」而不是「当前月往前 N 个月」，账本久未记账时显示成几年前的乱序月份；<code>trend</code> / <code>weekday</code> / <code>insights</code> / <code>overview</code> 不支持账本参数。</td></tr>
           <tr><td><code>v4.1.4</code></td><td>网页端支持<b>离线浏览</b>：导过本地数据但没登录时，登录卡片上多一个「先看本地数据」入口，进入后看到的是客户端上次同步的快照，顶部有提示条，<b>修改 / 同步 / 撤销全部拦住</b>；主动登出后入口不再出现（空库照旧返回 400，页面弹登录）。</td></tr>
           <tr><td><code>v4.1.3</code></td><td>修：离线导入后仪表盘满屏 ID、统计/导出/digest 全部 400（没登录且无缓存时用本地数据兜底 meta，并把客户端库里的账本/资产/分类名称一起导入）；聚合接口改走精简查询，5 万条下快约 3 倍（总览 546→203ms）。</td></tr>
@@ -573,6 +578,55 @@ const E = [
   { grp:"基础", id:"logout", m:"POST", p:"/api/v1/auth/logout", d:"登出。默认 <b>full=true</b>：清空账号凭据，并清掉本地账单/元数据/审计缓存，避免换账号后看到上一个账号的数据。",
     params:[["full","bool","否","true（默认）清空全部；false 只清 token"]],
     resp:`{"ok": true, "logged_in": false, "cleared": "all", "purged": {"bill": 2751, "sync_state": 2, "audit": 3}}` },
+
+  /* ---------- 新增 ---------- */
+
+  { grp:"账单新增", id:"create", m:"POST", p:"/api/v1/bills", d:"新增一笔账单。必填 <code>money / cateid / assetid</code>，其余可选。<br><b>注意</b>：<code>cateid</code> 必须属于目标账本——钱迹每个账本各有一套分类，同名但 ID 不同。加 <code>?dry_run=true</code> 可以只预览不写入。",
+    params:[
+      ["money","float","是","金额，必须大于 0"],
+      ["cateid","int","是","分类 ID（必须属于目标账本）"],
+      ["assetid","int","是","资产 ID"],
+      ["type","int","否","0支出（默认）1收入 2转账 3不计入"],
+      ["book_id","int","否","账本 ID，默认 -1（日常账本）"],
+      ["bill_time","string/int","否","账单时间，默认现在"],
+      ["remark","string","否","备注，最长 500 字"],
+      ["tags","string[]","否","标签名列表，最多 20 个"],
+      ["images","string[]","否","凭证图片 key"],
+      ["id","string","否","指定 ID；不填自动生成 19 位"],
+      ["dry_run","bool","否","true 只预览；等价于 ?dry_run=true"]
+    ],
+    body:`{"money": 25.5, "cateid": 41793735, "assetid": 1743872302548,
+ "remark": "午饭", "tags": ["工作日"]}`,
+    resp:`HTTP 201
+{
+  "ok": true,
+  "id": "1797092787580000001",
+  "created": true,
+  "bill": {"money": 25.5, "remark": "午饭", "status": 1, "...": "..."},
+  "audit_id": 3
+}` },
+
+  { grp:"账单新增", id:"batchcreate", m:"POST", p:"/api/v1/bills/batch-create", d:"批量新增，最多 200 条。逐条提交，失败的单独列出，不影响其他条。",
+    params:[["dry_run","bool","否","true 只预览"],["body.items","array","是","账单对象数组"]],
+    body:`{"items": [
+  {"money": 12, "cateid": 41793735, "assetid": 1743872302548, "remark": "早饭"},
+  {"money": 30, "cateid": 41793735, "assetid": 1743872302548, "remark": "午饭"}
+]}`,
+    resp:`{"ok": true, "created_count": 2, "failed_count": 0,
+ "created": [{"index": 0, "id": "..."}], "failed": []}` },
+
+  { grp:"账单新增", id:"delete", m:"DELETE", p:"/api/v1/bills/{bill_id}", d:"删除一笔账单。上游的删除通道是 <code>bill/syncall</code> 里的 <b>dellist</b>（不是改 status），删完会记审计，之后可以用 restore 恢复。",
+    params:[["bill_id","string","是","路径参数"],["dry_run","bool","否","true 只预览"]],
+    resp:`{"ok": true, "id": "...", "deleted": true, "before": {"...": "..."}, "audit_id": 5}` },
+
+  { grp:"账单新增", id:"batchdelete", m:"POST", p:"/api/v1/bills/batch-delete", d:"批量删除，最多 200 条。一次 dellist 提交。",
+    params:[["dry_run","bool","否","true 只预览"],["body.ids","array","是","账单 ID 数组"]],
+    body:`{"ids": ["1797092787580000001", "1797092787580000002"]}`,
+    resp:`{"ok": true, "matched": 2, "deleted": 2, "deleted_ids": ["..."], "missing": []}` },
+
+  { grp:"账单新增", id:"restore", m:"POST", p:"/api/v1/bills/{bill_id}/restore", d:"恢复被删除的账单：从删除审计里取出原内容重新创建。",
+    params:[["bill_id","string","是","路径参数"],["dry_run","bool","否","true 只预览"]],
+    resp:`{"ok": true, "id": "...", "restored": true, "after": {"...": "..."}}` },
 
   /* ---------- 查询 ---------- */
   { grp:"账单查询", id:"bills", m:"GET", p:"/api/v1/bills", d:"主查询接口：多条件筛选 + 排序 + 分页。返回 items 与 total，has_more 可直接用于分页器。",
@@ -932,6 +986,7 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 
 
 

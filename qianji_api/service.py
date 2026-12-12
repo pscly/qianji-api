@@ -79,6 +79,10 @@ class QianjiService:
         # 服务是多线程的：同步/元数据都要串行化，避免重复拉取与写冲突
         self._meta_lock = threading.Lock()
         self._sync_lock = threading.Lock()
+        # 新增账单时生成 19 位 ID 用
+        self._id_lock = threading.Lock()
+        self._last_id_ms = 0
+        self._id_seq = 0
 
     # ---------- 客户端与凭据 ----------
 
@@ -698,6 +702,259 @@ class QianjiService:
             "anomalies": anomalies[:5],
             "top_category": top_cate[0] if top_cate else None,
         }
+
+    # ---------- 新增 ----------
+
+    NEW_BILL_DEFAULTS = {
+        "type": 0,
+        "platform": 0,
+        "images": [],
+    }
+
+    def _next_bill_id(self) -> str:
+        """生成 19 位账单 ID。
+
+        上游接受任意唯一 ID（实测 new_ids 会原样返回），但保持和现有数据同样的
+        19 位形态，避免下游脚本对长度有假设。用「毫秒 * 1e6 + 微秒内计数」，
+        同毫秒内多次创建也不会撞。
+        """
+        with self._id_lock:
+            now_ms = int(time.time() * 1000)
+            if now_ms <= self._last_id_ms:
+                now_ms = self._last_id_ms + 1
+            self._last_id_ms = now_ms
+            candidate = str(now_ms * 1000000 + (self._id_seq % 1000000))
+            self._id_seq += 1
+            return candidate
+
+    def create_bill(
+        self, data: dict[str, Any], *, dry_run: bool = False, source: str = "api-create"
+    ) -> dict[str, Any]:
+        """新增一笔账单。
+
+        必填：money / cateid / assetid；可选 type / book_id / bill_time / remark / tags。
+        与修改一致，提交时 `status` 必须是 2，否则上游返回 200 但静默忽略。
+        """
+        money = data.get("money")
+        if money is None:
+            raise ValueError("缺少 money")
+        try:
+            money_val = float(money)
+        except (TypeError, ValueError):
+            raise ValueError("money 必须是数字") from None
+        if money_val <= 0:
+            raise ValueError("money 必须大于 0")
+
+        for key in ("cateid", "assetid"):
+            if data.get(key) is None:
+                raise ValueError(f"缺少 {key}")
+
+        cred = self._credential_or_login()
+        now = int(time.time())
+        bill_time = _parse_ts(data.get("bill_time")) or now
+        book_id = data.get("book_id")
+        if book_id is None:
+            book_id = -1
+
+        bill: dict[str, Any] = {
+            **self.NEW_BILL_DEFAULTS,
+            "id": str(data.get("id") or self._next_bill_id()),
+            "userid": cred.get("uid"),
+            "type": int(data.get("type") or 0),
+            "time": bill_time,
+            "createtime": now,
+            "updatetime": now,
+            "money": money_val,
+            "cateid": int(data["cateid"]),
+            "assetid": int(data["assetid"]),
+            "bookid": int(book_id),
+            "remark": str(data.get("remark") or "")[:500],
+            "status": 2,
+        }
+        if data.get("images"):
+            bill["images"] = [str(x) for x in data["images"] if x]
+        tags = data.get("tags")
+        if tags:
+            bill["extra"] = {"tags": [str(t) for t in tags][:20]}
+
+        if dry_run:
+            return {
+                "dry_run": True,
+                "would_create": {**bill, "status": 1},
+                "note": "dry_run=true 只展示将要提交的内容，没有写入上游",
+            }
+
+        v = {"bills": {"changelist": json.dumps([bill], ensure_ascii=False)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        new_ids = ((result.get("data") or {}).get("sync_result") or {}).get("bill", {}).get("new_ids") or []
+        if not new_ids:
+            raise QianjiError(
+                -1,
+                f"上游未返回 new_ids，创建可能被忽略：{json.dumps(result.get('data'), ensure_ascii=False)[:200]}",
+            )
+
+        stored = {**bill, "status": 1}
+        self.store.upsert_bills([stored])
+        audit_id = self.store.add_audit(str(bill["id"]), "create", None, stored, source)
+        return {
+            "id": str(bill["id"]),
+            "created": True,
+            "bill": stored,
+            "audit_id": audit_id,
+            "result": result,
+        }
+
+    def batch_create(
+        self, items: list[dict[str, Any]], *, dry_run: bool = False, source: str = "api-create-batch"
+    ) -> dict[str, Any]:
+        """批量新增。逐条提交，失败的单独列出，不影响其他条。"""
+        if not items:
+            raise ValueError("items 为空")
+        if len(items) > 200:
+            raise ValueError("单次最多 200 条")
+
+        if dry_run:
+            previews = []
+            for it in items:
+                try:
+                    previews.append(self.create_bill(it, dry_run=True))
+                except ValueError as exc:
+                    previews.append({"error": str(exc), "input": it})
+            return {"dry_run": True, "count": len(previews), "items": previews}
+
+        created: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for idx, it in enumerate(items):
+            try:
+                r = self.create_bill(it, source=source)
+                created.append({"index": idx, "id": r["id"]})
+            except (ValueError, LookupError, QianjiError) as exc:
+                failed.append({"index": idx, "error": str(exc)[:200]})
+        return {
+            "created_count": len(created),
+            "failed_count": len(failed),
+            "created": created,
+            "failed": failed,
+        }
+
+    # ---------- 删除 ----------
+
+    def delete_bill(
+        self, bill_id: str, *, dry_run: bool = False, source: str = "api-delete"
+    ) -> dict[str, Any]:
+        """删除一笔账单。
+
+        上游的删除通道是 `bill/syncall` 里的 `dellist`（不是 changelist 改 status）。
+        实测 `del_ids` 会回传被删 ID，同步后本地也随之消失。
+        """
+        raw = self.store.get_raw(bill_id)
+        if raw is None:
+            self.refresh_if_stale()
+            raw = self.store.get_raw(bill_id)
+        if raw is None:
+            raise LookupError(f"账单 {bill_id} 在本地与上游都不存在")
+
+        if dry_run:
+            return {
+                "id": str(bill_id),
+                "dry_run": True,
+                "would_delete": raw,
+                "note": "dry_run=true 没有真正删除",
+            }
+
+        v = {"bills": {"changelist": "[]", "dellist": json.dumps([str(bill_id)])}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        del_ids = ((result.get("data") or {}).get("sync_result") or {}).get("bill", {}).get("del_ids") or []
+        if not del_ids:
+            raise QianjiError(
+                -1,
+                f"上游未返回 del_ids，删除可能被忽略：{json.dumps(result.get('data'), ensure_ascii=False)[:200]}",
+            )
+
+        self.store.delete_bills([str(bill_id)])
+        audit_id = self.store.add_audit(str(bill_id), "delete", raw, None, source)
+        return {
+            "id": str(bill_id),
+            "deleted": True,
+            "before": raw,
+            "audit_id": audit_id,
+            "result": result,
+        }
+
+    def batch_delete(
+        self, ids: list[str], *, dry_run: bool = False, source: str = "api-delete-batch"
+    ) -> dict[str, Any]:
+        """批量删除。一次 dellist 提交，全部成功才落审计。"""
+        if not ids:
+            raise ValueError("ids 为空")
+        if len(ids) > 200:
+            raise ValueError("单次最多 200 条")
+
+        befores: dict[str, Any] = {}
+        missing: list[str] = []
+        for bid in ids:
+            raw = self.store.get_raw(str(bid))
+            if raw is None:
+                missing.append(str(bid))
+            else:
+                befores[str(bid)] = raw
+
+        target = [str(i) for i in ids if str(i) in befores]
+        if not target:
+            return {"matched": 0, "deleted": 0, "missing": missing, "note": "本地找不到这些账单"}
+
+        if dry_run:
+            return {
+                "dry_run": True,
+                "matched": len(target),
+                "would_delete": [befores[i] for i in target],
+                "missing": missing,
+            }
+
+        v = {"bills": {"changelist": "[]", "dellist": json.dumps(target)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        del_ids = ((result.get("data") or {}).get("sync_result") or {}).get("bill", {}).get("del_ids") or []
+        if not del_ids:
+            raise QianjiError(
+                -1,
+                f"上游未返回 del_ids，删除可能被忽略：{json.dumps(result.get('data'), ensure_ascii=False)[:200]}",
+            )
+
+        gone = [str(i) for i in del_ids]
+        self.store.delete_bills(gone)
+        for bid in gone:
+            self.store.add_audit(bid, "delete", befores.get(bid), None, source)
+        return {
+            "matched": len(target),
+            "deleted": len(gone),
+            "deleted_ids": gone,
+            "missing": missing,
+            "result": result,
+        }
+
+    # ---------- 撤销删除 ----------
+
+    def undo_delete(self, bill_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """把删掉的账单恢复回来（重新创建同样的内容）。"""
+        rec = self.store.latest_audit(str(bill_id), actions=("delete",))
+        if not rec or not rec.get("before"):
+            raise LookupError(f"账单 {bill_id} 没有可恢复的删除记录")
+        before = dict(rec["before"])
+
+        if dry_run:
+            return {"id": str(bill_id), "dry_run": True, "would_restore": before}
+
+        restored = {**before, "status": 2, "updatetime": int(time.time())}
+        v = {"bills": {"changelist": json.dumps([restored], ensure_ascii=False)}}
+        result = self.call("bill", "syncall", {"v": json.dumps(v, ensure_ascii=False)})
+        new_ids = ((result.get("data") or {}).get("sync_result") or {}).get("bill", {}).get("new_ids") or []
+        if not new_ids:
+            raise QianjiError(-1, "上游未返回 new_ids，恢复可能被忽略")
+
+        stored = {**restored, "status": 1}
+        self.store.upsert_bills([stored])
+        audit_id = self.store.add_audit(str(bill_id), "restore", None, stored, "undo-delete")
+        return {"id": str(bill_id), "restored": True, "after": stored, "audit_id": audit_id, "result": result}
 
     # ---------- 修改 ----------
 

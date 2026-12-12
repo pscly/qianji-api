@@ -407,6 +407,108 @@ def cmd_backup(api: Api, args) -> int:
     return 0
 
 
+def cmd_add(api: Api, args) -> int:
+    """新增一笔账单。"""
+    body = {
+        "money": args.money,
+        "cateid": args.cateid,
+        "assetid": args.assetid,
+    }
+    if args.type is not None:
+        body["type"] = args.type
+    if args.book_id is not None:
+        body["book_id"] = args.book_id
+    if args.time:
+        body["bill_time"] = args.time
+    if args.remark:
+        body["remark"] = args.remark
+    if args.tags:
+        body["tags"] = [t.strip() for t in args.tags.split(",") if t.strip()]
+
+    q = "?dry_run=true" if args.dry_run else ""
+    data = api.post("/api/v1/bills" + q, body)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    if args.dry_run:
+        w = data.get("would_create") or {}
+        print("【预览】将要新增：")
+        print(f"  金额  {_money(w.get('money'))}")
+        print(f"  时间  {_ts(w.get('time'))}")
+        print(f"  分类  {w.get('cateid')}    资产 {w.get('assetid')}    账本 {w.get('bookid')}")
+        print(f"  备注  {w.get('remark') or '—'}")
+        print("\n确认无误后去掉 --dry-run 再执行一次")
+    else:
+        b = data.get("bill") or {}
+        print(f"已新增账单 {data.get('id')}")
+        print(f"  {_ts(b.get('time'))}  {_type_name(b.get('type'))}  {_money(b.get('money'))}  {b.get('remark') or ''}")
+    return 0
+
+
+def cmd_add_batch(api: Api, args) -> int:
+    """从 JSON 文件批量新增。"""
+    raw = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"JSON 解析失败：{exc}", file=sys.stderr)
+        return 2
+    items = payload.get("items") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        print("文件内容应是账单数组，或 {\"items\": [...]}", file=sys.stderr)
+        return 2
+    q = "?dry_run=true" if args.dry_run else ""
+    data = api.post("/api/v1/bills/batch-create" + q, {"items": items})
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"成功 {data.get('created_count', 0)} 条，失败 {data.get('failed_count', 0)} 条")
+        for f in data.get("failed") or []:
+            print(f"  第 {f.get('index')} 条：{f.get('error')}")
+    return 0
+
+
+def cmd_delete(api: Api, args) -> int:
+    """删除账单。"""
+    if args.ids:
+        ids = [i.strip() for i in args.ids.split(",") if i.strip()]
+        q = "?dry_run=true" if args.dry_run else ""
+        data = api.post("/api/v1/bills/batch-delete" + q, {"ids": ids})
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        elif args.dry_run:
+            print(f"【预览】将删除 {data.get('matched')} 条，找不到 {len(data.get('missing') or [])} 条")
+        else:
+            print(f"已删除 {data.get('deleted')} 条")
+        return 0
+
+    if not args.bill_id:
+        print("需要 --id 或 --ids", file=sys.stderr)
+        return 2
+    q = "?dry_run=true" if args.dry_run else ""
+    data = api.delete(f"/api/v1/bills/{args.bill_id}" + q)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    elif args.dry_run:
+        w = data.get("would_delete") or {}
+        print(f"【预览】将删除：{_ts(w.get('time'))} {_money(w.get('money'))} {w.get('remark') or ''}")
+    else:
+        print(f"已删除 {data.get('id')}")
+    return 0
+
+
+def cmd_restore(api: Api, args) -> int:
+    q = "?dry_run=true" if args.dry_run else ""
+    data = api.post(f"/api/v1/bills/{args.bill_id}/restore" + q)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    elif args.dry_run:
+        print("【预览】将恢复该账单")
+    else:
+        print(f"已恢复 {data.get('id')}")
+    return 0
+
+
 def cmd_serve(api: Api | None, args) -> int:
     """起服务（本地模式，不经过 HTTP）。"""
     if args.host:
@@ -529,6 +631,30 @@ def build_parser() -> argparse.ArgumentParser:
     il = sub.add_parser("import-local", help="从本机客户端库离线导入历史账单", parents=[common])
     il.add_argument("--path", help="客户端 sqlite 路径，缺省自动找")
 
+    ad = sub.add_parser("add", help="新增一笔账单", parents=[common])
+    ad.add_argument("--money", type=float, required=True, help="金额，必须大于 0")
+    ad.add_argument("--cateid", type=int, required=True, help="分类 ID（用 meta 或 tags 命令查）")
+    ad.add_argument("--assetid", type=int, required=True, help="资产 ID")
+    ad.add_argument("--type", type=int, default=0, choices=[0, 1, 2, 3], help="0支出 1收入 2转账 3不计入")
+    ad.add_argument("--book-id", type=int, dest="book_id", help="账本 ID，默认 -1 日常账本")
+    ad.add_argument("--time", help="账单时间 YYYY-MM-DD[ HH:MM:SS]，默认现在")
+    ad.add_argument("--remark", help="备注")
+    ad.add_argument("--tags", help="标签，英文逗号分隔")
+    ad.add_argument("--dry-run", action="store_true", dest="dry_run", help="只预览不提交")
+
+    ab = sub.add_parser("add-batch", help="从 JSON 文件批量新增（- 表示读标准输入）", parents=[common])
+    ab.add_argument("file", help="JSON 文件路径，或 - 读 stdin")
+    ab.add_argument("--dry-run", action="store_true", dest="dry_run")
+
+    dl = sub.add_parser("delete", help="删除账单", parents=[common])
+    dl.add_argument("--id", dest="bill_id", help="单个账单 ID")
+    dl.add_argument("--ids", help="多个 ID，英文逗号分隔")
+    dl.add_argument("--dry-run", action="store_true", dest="dry_run")
+
+    rs = sub.add_parser("restore", help="恢复被删除的账单", parents=[common])
+    rs.add_argument("bill_id")
+    rs.add_argument("--dry-run", action="store_true", dest="dry_run")
+
     bk = sub.add_parser("backup", help="立即备份 / 查看备份列表", parents=[common])
     bk.add_argument("--list", action="store_true", help="只看列表，不新建备份")
 
@@ -574,6 +700,10 @@ HANDLERS = {
     "images": cmd_images,
     "sync": cmd_sync,
     "import-local": cmd_import_local,
+    "add": cmd_add,
+    "add-batch": cmd_add_batch,
+    "delete": cmd_delete,
+    "restore": cmd_restore,
     "backup": cmd_backup,
     "login": cmd_login,
     "logout": cmd_logout,
@@ -606,3 +736,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

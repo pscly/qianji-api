@@ -14,7 +14,8 @@ __all__ = [
     "hash_password",
     "md5",
 ]
-__version__ = "4.2.0"
+__version__ = "4.3.0"
+
 
 
 
