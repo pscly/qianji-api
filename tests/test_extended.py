@@ -422,3 +422,33 @@ def test_next_bill_id_is_19_digits_and_unique(tmp_path):
     ids = [svc._next_bill_id() for _ in range(50)]
     assert all(len(i) == 19 for i in ids), [i for i in ids if len(i) != 19][:3]
     assert len(set(ids)) == 50, "同一毫秒内也不能撞 ID"
+
+# ---------------- options 接口 ----------------
+
+def test_options_shapes_categories_by_book(tmp_path):
+    """给 AI 的入口：直接拿到「这个账本能用哪些分类」，不用自己过滤。"""
+    svc = _svc_with_dims(tmp_path)
+    o = svc.options(book_id=-1)
+    assert o["book_id"] == -1
+    assert o["book_name"] == "日常"
+    exp_ids = [c["id"] for c in o["expense_categories"]]
+    inc_ids = [c["id"] for c in o["income_categories"]]
+    assert 100 in exp_ids and 101 in exp_ids      # 三餐 / 交通
+    assert 200 not in exp_ids                      # 小共享的三餐不能混进来
+    assert 300 in inc_ids
+    assert [a["id"] for a in o["assets"]] == [900, 901]
+
+
+def test_options_other_book(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    o = svc.options(book_id=999)
+    assert o["book_name"] == "小共享"
+    assert [c["id"] for c in o["expense_categories"]] == [200]
+
+
+def test_options_lists_all_books(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    o = svc.options()
+    ids = [b["book_id"] for b in o["books"]]
+    assert ids == [-1, 999]
+    assert "hint" in o

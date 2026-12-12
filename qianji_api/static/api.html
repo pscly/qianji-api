@@ -624,7 +624,7 @@ const E = [
     body:`{"ids": ["1797092787580000001", "1797092787580000002"]}`,
     resp:`{"ok": true, "matched": 2, "deleted": 2, "deleted_ids": ["..."], "missing": []}` },
 
-  { grp:"账单新增", id:"restore", m:"POST", p:"/api/v1/bills/{bill_id}/restore", d:"恢复被删除的账单：从删除审计里取出原内容重新创建。",
+  { grp:"账单新增", id:"billrestore", m:"POST", p:"/api/v1/bills/{bill_id}/restore", d:"恢复被删除的账单：从删除审计里取出原内容重新创建。",
     params:[["bill_id","string","是","路径参数"],["dry_run","bool","否","true 只预览"]],
     resp:`{"ok": true, "id": "...", "restored": true, "after": {"...": "..."}}` },
 
@@ -813,6 +813,17 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
   }]
 }` },
 
+  { grp:"元数据", id:"options", m:"GET", p:"/api/v1/options", d:"<b>给 AI 用的入口</b>：直接返回「这个账本能用哪些分类和资产」，按支出/收入分好组。不用先拉 <code>meta</code> 再自己按 <code>bookid</code>/<code>type</code> 过滤——同名分类在不同账本是不同 ID，自己过滤容易出错。",
+    params:[["book_id","int","否","账本 ID，默认 -1 日常账本"]],
+    resp:`{
+  "ok": true,
+  "book_id": -1, "book_name": "日常账本",
+  "books": [{"book_id": -1, "name": "日常账本"}, {"book_id": 17439499028396144, "name": "小共享账户"}],
+  "expense_categories": [{"id": 41793735, "name": "三餐", "type": 0}, {"id": 41793736, "name": "零食", "type": 0}],
+  "income_categories": [{"id": 41793743, "name": "工资", "type": 1}],
+  "assets": [{"id": 1743872302548, "name": "现金", "kind": "fund", "stype_name": "现金", "money": 0}]
+}` },
+
   { grp:"统计", id:"balance", m:"GET", p:"/api/v1/balance", d:"资产负债表。按 <code>type</code> 区分资金账户与信用账户，并尊重 <code>incount</code>（用户是否把该账户计入总资产）。<br>旧版 <code>assets_total</code> 只是把 <code>money</code> 直接相加——被排除的账户也算进去、负债和资产混在一起。",
     params:[],
     resp:`{
@@ -841,10 +852,6 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
     params:[["path","string","否","客户端 sqlite 路径；缺省用 QIANJI_CLIENT_DB 或系统默认位置"]],
     resp:`{"ok": true, "source": "…/qianjiapp.db", "read": 2755, "written": 2755,
  "note": "这是客户端上次同步的快照；要最新数据请先登录再做一次同步"}` },
-
-  { grp:"运维", id:"backup", m:"POST", p:"/api/v1/backup", d:"立即备份账单库。GET 同一路径列出已有备份，POST /api/v1/backup/{name}/restore?confirm=true 恢复。",
-    params:[],
-    resp:`{"ok": true, "name": "qianji-20261210-211500-123.db", "size": 204800}` },
 
   { grp:"导出与透传", id:"export", m:"GET", p:"/api/v1/export", d:"按筛选条件导出，支持 <b>csv / json / jsonl / md</b> 四种格式。jsonl 适合流式喂给模型，md 直接是可读报表。筛选参数与 /api/v1/bills 一致。<br>响应头 <code>X-Total-Count</code> 是命中总数，被 <code>limit</code> 截断时额外带 <code>X-Result-Truncated: true</code>。",
     params:[
@@ -986,6 +993,7 @@ document.addEventListener("keydown", (e) => {
 </script>
 </body>
 </html>
+
 
 
 

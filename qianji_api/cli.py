@@ -509,6 +509,27 @@ def cmd_restore(api: Api, args) -> int:
     return 0
 
 
+def cmd_options(api: Api, args) -> int:
+    """列出新增账单时可选的分类与资产。"""
+    q = f"?book_id={args.book_id}" if args.book_id is not None else ""
+    data = api.get("/api/v1/options" + q)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    print(f"账本：{data.get('book_name')}（{data.get('book_id')}）\n")
+    print("支出分类：")
+    for c in data.get("expense_categories") or []:
+        print(f"  {c['name']:<12} {c['id']}")
+    print("\n收入分类：")
+    for c in data.get("income_categories") or []:
+        print(f"  {c['name']:<12} {c['id']}")
+    print("\n资产：")
+    for a in data.get("assets") or []:
+        print(f"  {a['name']:<16} {a['id']}  {a['kind'] == 'credit' and '信用' or '资金'}  {a['money']}")
+    print("\n新增时可以直接用名称：qianji add --money 25 --cate 三餐 --asset 微信")
+    return 0
+
+
 def cmd_serve(api: Api | None, args) -> int:
     """起服务（本地模式，不经过 HTTP）。"""
     if args.host:
@@ -631,6 +652,9 @@ def build_parser() -> argparse.ArgumentParser:
     il = sub.add_parser("import-local", help="从本机客户端库离线导入历史账单", parents=[common])
     il.add_argument("--path", help="客户端 sqlite 路径，缺省自动找")
 
+    op = sub.add_parser("options", help="列出新增账单可选的分类与资产", parents=[common])
+    op.add_argument("--book-id", type=int, dest="book_id", help="账本 ID，默认日常账本")
+
     ad = sub.add_parser("add", help="新增一笔账单", parents=[common])
     ad.add_argument("--money", type=float, required=True, help="金额，必须大于 0")
     ad.add_argument("--cate", "--cateid", dest="cateid", required=True,
@@ -703,6 +727,7 @@ HANDLERS = {
     "sync": cmd_sync,
     "import-local": cmd_import_local,
     "add": cmd_add,
+    "options": cmd_options,
     "add-batch": cmd_add_batch,
     "delete": cmd_delete,
     "restore": cmd_restore,

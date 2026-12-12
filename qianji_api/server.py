@@ -639,6 +639,17 @@ def assets_v1():
     return {"ok": True, "items": get_service().assets()}
 
 
+@app.get(
+    f"{V1}/options",
+    tags=["元数据"],
+    summary="新增账单的可选项（按账本组织好的分类与资产）",
+    dependencies=[Auth],
+)
+def options_v1(book_id: int | None = Query(None, description="账本 ID，默认 -1 日常账本")):
+    """给 AI 用的入口：直接拿到「这个账本能用哪些分类和资产」，不用自己过滤 meta。"""
+    return {"ok": True, **get_service().options(book_id=book_id)}
+
+
 @app.get(f"{V1}/balance", tags=["统计"], summary="资产负债表（资产/负债/净资产）", dependencies=[Auth])
 def balance_v1():
     """按 type 区分资金账户与信用账户，并尊重 incount（是否计入总资产）。

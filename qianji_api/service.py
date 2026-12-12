@@ -316,6 +316,52 @@ class QianjiService:
 
         return json.loads(rows["raw"]) if rows else None
 
+    def options(self, book_id: int | None = None) -> dict[str, Any]:
+        """新增账单时可选的分类与资产，按账本组织好。
+
+        给 AI 用：不用先拉 meta 再自己按 bookid/type 过滤，直接看这里。
+        """
+        meta = self.meta()
+        books = meta.get("books") or []
+        target = str(book_id if book_id is not None else -1)
+
+        def shape(cats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [
+                {"id": c.get("id"), "name": c.get("name"), "type": c.get("type")}
+                for c in sorted(cats, key=lambda x: (x.get("sort") or 0, x.get("id") or 0))
+            ]
+
+        cats = meta.get("categories") or []
+        mine = [c for c in cats if str(c.get("bookid")) == target]
+        expense = shape([c for c in mine if _as_int(c.get("type")) == 0])
+        income = shape([c for c in mine if _as_int(c.get("type")) == 1])
+
+        balance = summarize_assets(meta.get("assets") or [])
+        assets = [
+            {
+                "id": a["id"],
+                "name": a["name"],
+                "kind": a["kind"],
+                "stype_name": a["stype_name"],
+                "money": a["money"],
+            }
+            for a in (balance["funds"] + balance["credits"])
+        ]
+
+        book_label = next((b.get("name") for b in books if str(b.get("bookid")) == target), None)
+        return {
+            "book_id": int(target) if target.lstrip("-").isdigit() else target,
+            "book_name": book_label,
+            "books": [{"book_id": b.get("bookid"), "name": b.get("name")} for b in books],
+            "expense_categories": expense,
+            "income_categories": income,
+            "assets": assets,
+            "hint": (
+                "新增账单时 cateid 用本账本的分类，assetid 用 assets 里的 id；"
+                "两者都可以直接传名称，服务会按账本解析。"
+            ),
+        }
+
     def balance(self) -> dict[str, Any]:
         """资产负债表：资产 / 负债 / 净资产拆分。"""
         return summarize_assets(self.meta().get("assets") or [])

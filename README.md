@@ -198,6 +198,7 @@ GET    /api/v1/export              导出（csv / json / jsonl / md）
 GET    /api/v1/export/csv          [兼容] 只导出 CSV
 POST   /api/v1/auth/session        用访问密钥换 HttpOnly Cookie（浏览器取图用）
 DELETE /api/v1/auth/session        清除该 Cookie
+GET    /api/v1/options             新增时可选的分类/资产（按账本组织）
 POST   /api/v1/bills               新增一笔（?dry_run=true 预览）
 POST   /api/v1/bills/batch-create  批量新增
 DELETE /api/v1/bills/{id}          删除一笔（?dry_run=true 预览）
@@ -235,6 +236,7 @@ python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
 python -m qianji_api export --format jsonl -o all.jsonl
 python -m qianji_api images <账单ID> --style origin --download
 python -m qianji_api sync
+python -m qianji_api options                     # 先看可选的分类/资产（AI 友好）
 python -m qianji_api add --money 25.5 --cate 三餐 --asset 微信 --remark 午饭   # 用名字最省事
 python -m qianji_api add --money 25.5 --cate 41793735 --assetid 1743872302548 --dry-run  # 用 ID + 预览
 python -m qianji_api add-batch 账单.json           # 批量新增（- 读 stdin）
@@ -400,6 +402,8 @@ qianji_api/
 ## License
 
 MIT
+
+
 
 
 
