@@ -265,6 +265,12 @@ def index():
     return FileResponse(STATIC_DIR / "index.html", headers=_NO_CACHE)
 
 
+@app.get("/ai", include_in_schema=False)
+def ai_guide():
+    """给 AI / Agent 的接入指南（由 docs/AI接入指南.md 生成）。"""
+    return FileResponse(STATIC_DIR / "ai.html", headers=_NO_CACHE)
+
+
 @app.get("/api", include_in_schema=False)
 def api_docs():
     return FileResponse(STATIC_DIR / "api.html", headers=_NO_CACHE)
