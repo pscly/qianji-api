@@ -581,11 +581,11 @@ const E = [
 
   /* ---------- 新增 ---------- */
 
-  { grp:"账单新增", id:"create", m:"POST", p:"/api/v1/bills", d:"新增一笔账单。必填 <code>money / cateid / assetid</code>，其余可选。<br><b>注意</b>：<code>cateid</code> 必须属于目标账本——钱迹每个账本各有一套分类，同名但 ID 不同。加 <code>?dry_run=true</code> 可以只预览不写入。",
+  { grp:"账单新增", id:"create", m:"POST", p:"/api/v1/bills", d:"新增一笔账单。必填 <code>money / cateid / assetid</code>。<br><b>cateid / assetid 可以直接传名称</b>（如 <code>\"三餐\"</code>、<code>\"微信\"</code>），服务会按目标账本自动解析成 ID——钱迹每个账本各有一套分类，同名但 ID 不同，传错 ID 会被拦下并告诉你正确的归属。<br>加 <code>?dry_run=true</code> 只预览不写入。",
     params:[
       ["money","float","是","金额，必须大于 0"],
-      ["cateid","int","是","分类 ID（必须属于目标账本）"],
-      ["assetid","int","是","资产 ID"],
+      ["cateid","string | int","是","分类 ID 或名称（自动校验属于目标账本）"],
+      ["assetid","string | int","是","资产 ID 或名称"],
       ["type","int","否","0支出（默认）1收入 2转账 3不计入"],
       ["book_id","int","否","账本 ID，默认 -1（日常账本）"],
       ["bill_time","string/int","否","账单时间，默认现在"],
@@ -595,14 +595,14 @@ const E = [
       ["id","string","否","指定 ID；不填自动生成 19 位"],
       ["dry_run","bool","否","true 只预览；等价于 ?dry_run=true"]
     ],
-    body:`{"money": 25.5, "cateid": 41793735, "assetid": 1743872302548,
+    body:`{"money": 25.5, "cateid": "三餐", "assetid": "微信",
  "remark": "午饭", "tags": ["工作日"]}`,
     resp:`HTTP 201
 {
   "ok": true,
   "id": "1797092787580000001",
   "created": true,
-  "bill": {"money": 25.5, "remark": "午饭", "status": 1, "...": "..."},
+  "bill": {"money": 25.5, "cateid": 41793735, "remark": "午饭", "status": 1},
   "audit_id": 3
 }` },
 

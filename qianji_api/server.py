@@ -173,13 +173,17 @@ class RawBody(BaseModel):
 
 
 class BillCreate(BaseModel):
-    """新增账单。必填 money / cateid / assetid，其余走默认值。"""
+    """新增账单。
+
+    cateid / assetid 既可以传 ID，也可以传名称（按名字自动在该账本内解析），
+    这样 AI 不用先去 meta 里翻 ID。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     money: float = Field(..., gt=0, description="金额，必须大于 0")
-    cateid: int = Field(..., description="分类 ID（必须属于目标账本）")
-    assetid: int = Field(..., description="资产 ID")
+    cateid: str | int = Field(..., description="分类 ID 或名称（会自动校验属于目标账本）")
+    assetid: str | int = Field(..., description="资产 ID 或名称")
     type: int = Field(0, ge=0, le=11, description="0支出 1收入 2转账 3不计入")
     book_id: int | None = Field(None, description="账本 ID，默认 -1（日常账本）")
     bill_time: str | int | None = Field(None, description="账单时间，默认现在")

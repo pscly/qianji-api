@@ -727,6 +727,56 @@ class QianjiService:
             self._id_seq += 1
             return candidate
 
+    def resolve_category(self, name_or_id: Any, book_id: int | None = None) -> int:
+        """把分类名或 ID 解析成该账本下的 cateid。
+
+        钱迹每个账本各有一套分类，同名但 ID 不同（三餐 41793735@日常 vs
+        118735307@小共享）。调用方只给名字时，必须知道要落到哪个账本。
+        """
+        meta = self.meta()
+        cats = meta.get("categories") or []
+        target_book = str(book_id if book_id is not None else -1)
+
+        # 纯数字按 ID 处理，但要校验归属
+        s = str(name_or_id).strip()
+        if s.isdigit():
+            cid = int(s)
+            hit = next((c for c in cats if int(c.get("id") or 0) == cid), None)
+            if hit is None:
+                raise ValueError(f"分类 {cid} 不存在")
+            if str(hit.get("bookid")) != target_book:
+                raise ValueError(
+                    f"分类 {cid}（{hit.get('name')}）属于账本 {hit.get('bookid')}，"
+                    f"不是目标账本 {target_book}；同名分类在不同账本是不同 ID"
+                )
+            return cid
+
+        # 按名字找，限定账本
+        matches = [c for c in cats if str(c.get("name")) == s and str(c.get("bookid")) == target_book]
+        if not matches:
+            same_name = [c for c in cats if str(c.get("name")) == s]
+            if same_name:
+                ids = ", ".join(f"{c['id']}@账本{c.get('bookid')}" for c in same_name)
+                raise ValueError(f"分类「{s}」在目标账本 {target_book} 下不存在；其他账本有：{ids}")
+            raise ValueError(f"分类「{s}」不存在")
+        return int(matches[0]["id"])
+
+    def resolve_asset(self, name_or_id: Any) -> int:
+        """把资产名或 ID 解析成 assetid。"""
+        meta = self.meta()
+        assets = meta.get("assets") or []
+        s = str(name_or_id).strip()
+        if s.isdigit():
+            aid = int(s)
+            if not any(int(a.get("id") or 0) == aid for a in assets):
+                raise ValueError(f"资产 {aid} 不存在")
+            return aid
+        hit = next((a for a in assets if str(a.get("name")) == s), None)
+        if hit is None:
+            names = "、".join(str(a.get("name")) for a in assets[:10])
+            raise ValueError(f"资产「{s}」不存在；现有：{names}")
+        return int(hit["id"])
+
     def create_bill(
         self, data: dict[str, Any], *, dry_run: bool = False, source: str = "api-create"
     ) -> dict[str, Any]:
@@ -756,6 +806,14 @@ class QianjiService:
         if book_id is None:
             book_id = -1
 
+        # 校验 cateid 确实属于目标账本：钱迹每个账本各有一套分类，
+        # 同名但 ID 不同，用错 ID 会把账记到另一个账本去
+        try:
+            cateid = self.resolve_category(data["cateid"], book_id=int(book_id))
+        except ValueError:
+            raise
+        assetid = self.resolve_asset(data["assetid"])
+
         bill: dict[str, Any] = {
             **self.NEW_BILL_DEFAULTS,
             "id": str(data.get("id") or self._next_bill_id()),
@@ -765,8 +823,8 @@ class QianjiService:
             "createtime": now,
             "updatetime": now,
             "money": money_val,
-            "cateid": int(data["cateid"]),
-            "assetid": int(data["assetid"]),
+            "cateid": cateid,
+            "assetid": assetid,
             "bookid": int(book_id),
             "remark": str(data.get("remark") or "")[:500],
             "status": 2,

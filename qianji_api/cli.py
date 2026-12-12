@@ -633,8 +633,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     ad = sub.add_parser("add", help="新增一笔账单", parents=[common])
     ad.add_argument("--money", type=float, required=True, help="金额，必须大于 0")
-    ad.add_argument("--cateid", type=int, required=True, help="分类 ID（用 meta 或 tags 命令查）")
-    ad.add_argument("--assetid", type=int, required=True, help="资产 ID")
+    ad.add_argument("--cate", "--cateid", dest="cateid", required=True,
+                    help="分类名称或 ID（自动按账本解析，推荐用名称）")
+    ad.add_argument("--asset", "--assetid", dest="assetid", required=True,
+                    help="资产名称或 ID（推荐用名称）")
     ad.add_argument("--type", type=int, default=0, choices=[0, 1, 2, 3], help="0支出 1收入 2转账 3不计入")
     ad.add_argument("--book-id", type=int, dest="book_id", help="账本 ID，默认 -1 日常账本")
     ad.add_argument("--time", help="账单时间 YYYY-MM-DD[ HH:MM:SS]，默认现在")

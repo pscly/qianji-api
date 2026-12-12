@@ -235,8 +235,8 @@ python -m qianji_api export --format md --since 2026-12-01 -o 12月.md
 python -m qianji_api export --format jsonl -o all.jsonl
 python -m qianji_api images <账单ID> --style origin --download
 python -m qianji_api sync
-python -m qianji_api add --money 25.5 --cateid 41793735 --assetid 1743872302548 --remark 午饭
-python -m qianji_api add --money 25.5 --cateid 41 --assetid 17 --dry-run   # 只预览
+python -m qianji_api add --money 25.5 --cate 三餐 --asset 微信 --remark 午饭   # 用名字最省事
+python -m qianji_api add --money 25.5 --cate 41793735 --assetid 1743872302548 --dry-run  # 用 ID + 预览
 python -m qianji_api add-batch 账单.json           # 批量新增（- 读 stdin）
 python -m qianji_api delete --id 1797092787580000001
 python -m qianji_api delete --ids id1,id2
@@ -400,6 +400,7 @@ qianji_api/
 ## License
 
 MIT
+
 
 
 

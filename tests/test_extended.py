@@ -347,3 +347,78 @@ def test_monthly_series_zero_months_returns_all_buckets():
     series = monthly_series(rows, months=0)
     assert len(series) == 1
     assert series[0]["expense"] == 10
+
+# ---------------- 分类/资产解析 ----------------
+
+def _svc_with_dims(tmp_path):
+    svc = QianjiService(str(tmp_path / "t.db"))
+    svc.meta = lambda refresh=False: {
+        "books": [{"bookid": -1, "name": "日常"}, {"bookid": 999, "name": "小共享"}],
+        "categories": [
+            {"id": 100, "name": "三餐", "type": 0, "bookid": -1},
+            {"id": 101, "name": "交通", "type": 0, "bookid": -1},
+            {"id": 200, "name": "三餐", "type": 0, "bookid": 999},
+            {"id": 300, "name": "工资", "type": 1, "bookid": -1},
+        ],
+        "assets": [
+            {"id": 900, "name": "微信"},
+            {"id": 901, "name": "现金"},
+        ],
+        "category_names": {"100": "三餐"},
+        "asset_names": {"900": "微信"},
+    }
+    return svc
+
+
+def test_resolve_category_by_name(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    assert svc.resolve_category("三餐", book_id=-1) == 100
+    assert svc.resolve_category("三餐", book_id=999) == 200   # 同名不同账本是不同 ID
+
+
+def test_resolve_category_by_id(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    assert svc.resolve_category(100, book_id=-1) == 100
+    assert svc.resolve_category("100", book_id=-1) == 100
+
+
+def test_resolve_category_rejects_wrong_book(tmp_path):
+    """把 A 账本的分类用到 B 账本会记错账本，必须拦下。"""
+    svc = _svc_with_dims(tmp_path)
+    with pytest.raises(ValueError) as e:
+        svc.resolve_category(200, book_id=-1)
+    assert "属于账本 999" in str(e.value)
+
+
+def test_resolve_category_name_missing_in_book(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    with pytest.raises(ValueError) as e:
+        svc.resolve_category("交通", book_id=999)
+    assert "不存在" in str(e.value)
+
+
+def test_resolve_category_unknown(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    with pytest.raises(ValueError):
+        svc.resolve_category("不存在的分类", book_id=-1)
+    with pytest.raises(ValueError):
+        svc.resolve_category(99999, book_id=-1)
+
+
+def test_resolve_asset(tmp_path):
+    svc = _svc_with_dims(tmp_path)
+    assert svc.resolve_asset("微信") == 900
+    assert svc.resolve_asset(901) == 901
+    assert svc.resolve_asset("901") == 901
+    with pytest.raises(ValueError) as e:
+        svc.resolve_asset("不存在的资产")
+    assert "现有" in str(e.value)
+
+
+# ---------------- 新增 ID 生成 ----------------
+
+def test_next_bill_id_is_19_digits_and_unique(tmp_path):
+    svc = QianjiService(str(tmp_path / "t.db"))
+    ids = [svc._next_bill_id() for _ in range(50)]
+    assert all(len(i) == 19 for i in ids), [i for i in ids if len(i) != 19][:3]
+    assert len(set(ids)) == 50, "同一毫秒内也不能撞 ID"
