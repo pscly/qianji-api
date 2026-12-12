@@ -826,6 +826,17 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
   "assets": [{"id": 1743872302548, "name": "现金", "kind": "fund", "stype_name": "现金", "money": 0}]
 }` },
 
+  { grp:"统计", id:"compare", m:"GET", p:"/api/v1/compare", d:"本期 vs 上期对比。自动取<b>紧邻的等长上一段</b>，省得自己算时间窗口。上期为 0 时 <code>pct</code> 返回 <code>null</code>（不报错也不给无穷大）。",
+    params:[["since","string","是","本期开始"],["until","string","是","本期结束"],["book_id","int","否","只看某个账本"]],
+    resp:`{
+  "ok": true,
+  "current_range": {"since": "2026-12-01", "until": "2026-12-13"},
+  "previous_range": {"since": "2026-11-18", "until": "2026-11-30"},
+  "expense": {"current": 1576.62, "previous": 1536.83, "diff": 39.79, "pct": 2.6},
+  "income": {"current": 0, "previous": 0, "diff": 0, "pct": null},
+  "count": {"current": 49, "previous": 45, "diff": 4, "pct": 8.9}
+}` },
+
   { grp:"统计", id:"balance", m:"GET", p:"/api/v1/balance", d:"资产负债表。按 <code>type</code> 区分资金账户与信用账户，并尊重 <code>incount</code>（用户是否把该账户计入总资产）。<br>旧版 <code>assets_total</code> 只是把 <code>money</code> 直接相加——被排除的账户也算进去、负债和资产混在一起。",
     params:[],
     resp:`{

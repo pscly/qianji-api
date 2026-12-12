@@ -1347,9 +1347,15 @@ class QianjiService:
         return out
 
     def digest(self, **filters: Any) -> dict[str, Any]:
-        """给 AI 用的一页摘要：筛选范围 + 汇总 + 分类 Top + 最近的账单。"""
+        """给 AI 用的一页摘要：汇总 + 环比 + 分类 Top + 最大单笔 + 最近的账单。
+
+        环比需要上一段等长的区间，所以内部会用同一组筛选条件再查一次，
+        避免调用方（尤其是模型）自己算时间窗口算错。
+        """
         refresh = bool(filters.pop("refresh", False))
         limit = int(filters.pop("limit", 10))
+        raw_since = filters.get("since")
+        raw_until = filters.get("until")
         for k in ("since", "until"):
             if filters.get(k) is not None:
                 filters[k] = _parse_ts(filters[k], end_of_day=(k == "until"))
@@ -1377,7 +1383,92 @@ class QianjiService:
                     "remark": b.get("remark") or "",
                 }
             )
-        return {"summary": summary, "top_categories": top, "recent": brief}
+
+        # 最大单笔（模型做「找异常」时常用）
+        expenses = [b for b in rows if _as_int(b.get("type")) == 0]
+        biggest = None
+        if expenses:
+            b = max(expenses, key=lambda x: _as_float(x.get("money")))
+            ts = _as_int(b.get("time") or b.get("createtime"))
+            biggest = {
+                "money": _as_float(b.get("money")),
+                "date": datetime.fromtimestamp(ts, CN_TZ).strftime("%Y-%m-%d"),
+                "category": cat_names.get(str(b.get("cateid")), ""),
+                "remark": b.get("remark") or "",
+            }
+
+        out: dict[str, Any] = {
+            "summary": summary,
+            "top_categories": top,
+            "biggest_expense": biggest,
+            "recent": brief,
+        }
+
+        # 环比：只在给了明确区间时算，否则「上一段」没有意义
+        prev = self._previous_period(raw_since, raw_until, filters.get("book_id"))
+        if prev:
+            out["previous"] = prev
+
+        return out
+
+    def _previous_period(self, since: Any, until: Any, book_id: int | None) -> dict[str, Any] | None:
+        """同一组条件、紧邻的上一段区间，用于环比。"""
+        start = _parse_ts(since) if since is not None else None
+        end = _parse_ts(until, end_of_day=True) if until is not None else None
+        if start is None and end is None:
+            return None
+        if end is None:
+            end = int(time.time())
+        if start is None:
+            # 只有 until 时按 30 天往回推
+            start = end - 30 * 86400
+        span = max(end - start, 1)
+        prev_end = start - 1
+        prev_start = prev_end - span
+        rows = self.store.lean_rows(since=prev_start, until=prev_end, book_id=book_id)
+        s = summarize(rows)
+        return {
+            "since": datetime.fromtimestamp(prev_start, CN_TZ).strftime("%Y-%m-%d"),
+            "until": datetime.fromtimestamp(prev_end, CN_TZ).strftime("%Y-%m-%d"),
+            "summary": s,
+        }
+
+    def compare(self, since: Any, until: Any, book_id: int | None = None) -> dict[str, Any]:
+        """本期 vs 上期对比，给出变化量与百分比。"""
+        start = _parse_ts(since) if since is not None else None
+        end = _parse_ts(until, end_of_day=True) if until is not None else None
+        if start is None or end is None:
+            raise ValueError("compare 需要同时给出 since 和 until")
+
+        self.refresh_if_stale()
+        cur_rows = self.store.lean_rows(since=start, until=end, book_id=book_id)
+        cur = summarize(cur_rows)
+
+        span = max(end - start, 1)
+        prev_end = start - 1
+        prev_start = prev_end - span
+        prev_rows = self.store.lean_rows(since=prev_start, until=prev_end, book_id=book_id)
+        prev = summarize(prev_rows)
+
+        def delta(a: float, b: float) -> dict[str, Any]:
+            diff = round(a - b, 2)
+            pct = round((diff / b * 100), 1) if b else None
+            return {"current": round(a, 2), "previous": round(b, 2), "diff": diff, "pct": pct}
+
+        return {
+            "current_range": {
+                "since": datetime.fromtimestamp(start, CN_TZ).strftime("%Y-%m-%d"),
+                "until": datetime.fromtimestamp(end, CN_TZ).strftime("%Y-%m-%d"),
+            },
+            "previous_range": {
+                "since": datetime.fromtimestamp(prev_start, CN_TZ).strftime("%Y-%m-%d"),
+                "until": datetime.fromtimestamp(prev_end, CN_TZ).strftime("%Y-%m-%d"),
+            },
+            "expense": delta(cur["expense"], prev["expense"]),
+            "income": delta(cur["income"], prev["income"]),
+            "count": delta(cur["count"], prev["count"]),
+            "net": delta(cur["net"], prev["net"]),
+        }
 
     # ---------- 备份 ----------
 

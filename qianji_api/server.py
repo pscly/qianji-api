@@ -516,6 +516,24 @@ def digest(
     }
 
 
+@app.get(
+    f"{V1}/compare",
+    tags=["统计"],
+    summary="本期 vs 上期对比（环比）",
+    dependencies=[Auth],
+)
+def compare(
+    since: str = Query(..., description="本期开始，YYYY-MM-DD 或时间戳"),
+    until: str = Query(..., description="本期结束"),
+    book_id: int | None = Query(None, description="只看某个账本"),
+):
+    """自动取紧邻的等长上一段做对比，省得调用方自己算时间窗口。"""
+    try:
+        return {"ok": True, **get_service().compare(since, until, book_id=book_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ---------------- v1: 统计 ----------------
 
 

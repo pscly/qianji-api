@@ -78,7 +78,8 @@ GET /api/v1/bills?since=2026-12-01&until=2026-12-31&type=0&limit=50&order=time_d
 
 | 用途 | 调用 |
 |---|---|
-| 一页摘要（给模型看） | `GET /api/v1/digest?since=2026-12-01` |
+| 一页摘要（给模型看） | `GET /api/v1/digest?since=2026-12-01&until=2026-12-31` |
+| **本期 vs 上期** | `GET /api/v1/compare?since=2026-12-01&until=2026-12-31` |
 | 本月/本年/累计 | `GET /api/v1/stats/overview` |
 | 某月汇总 | `GET /api/v1/stats/monthly?month=2026-12` |
 | 分类结构 | `GET /api/v1/stats/by-category?since=…` |
@@ -90,6 +91,13 @@ GET /api/v1/bills?since=2026-12-01&until=2026-12-31&type=0&limit=50&order=time_d
 | 资产负债 | `GET /api/v1/balance` |
 
 这些统计接口大多支持 `book_id`。
+
+**`digest` 已经包含**：汇总、分类 Top 8、最大单笔、最近 N 条，
+给了 `since`/`until` 时还会附上**上一段等长区间**的汇总（`previous`）。
+所以「这个月比上个月多花了多少」不用自己再查一次。
+
+**`compare`** 更直接：自动取紧邻的等长上一段，返回 `diff` 与 `pct`。
+上期为 0 时 `pct` 返回 `null`（不报错也不给无穷大）。
 
 ---
 

@@ -121,7 +121,8 @@ tr:last-child td{border-bottom:none}
 <h3>汇总类（不用自己算）</h3>
 <div class='tablewrap'><table>
 <tr><th>用途</th><th>调用</th></tr>
-<tr><td>一页摘要（给模型看）</td><td><code>GET /api/v1/digest?since=2026-12-01</code></td></tr>
+<tr><td>一页摘要（给模型看）</td><td><code>GET /api/v1/digest?since=2026-12-01&amp;until=2026-12-31</code></td></tr>
+<tr><td><strong>本期 vs 上期</strong></td><td><code>GET /api/v1/compare?since=2026-12-01&amp;until=2026-12-31</code></td></tr>
 <tr><td>本月/本年/累计</td><td><code>GET /api/v1/stats/overview</code></td></tr>
 <tr><td>某月汇总</td><td><code>GET /api/v1/stats/monthly?month=2026-12</code></td></tr>
 <tr><td>分类结构</td><td><code>GET /api/v1/stats/by-category?since=…</code></td></tr>
@@ -133,6 +134,11 @@ tr:last-child td{border-bottom:none}
 <tr><td>资产负债</td><td><code>GET /api/v1/balance</code></td></tr>
 </tbody></table>
 <p>这些统计接口大多支持 <code>book_id</code>。</p>
+<p><strong><code>digest</code> 已经包含</strong>：汇总、分类 Top 8、最大单笔、最近 N 条，</p>
+<p>给了 <code>since</code>/<code>until</code> 时还会附上<strong>上一段等长区间</strong>的汇总（<code>previous</code>）。</p>
+<p>所以「这个月比上个月多花了多少」不用自己再查一次。</p>
+<p><strong><code>compare</code></strong> 更直接：自动取紧邻的等长上一段，返回 <code>diff</code> 与 <code>pct</code>。</p>
+<p>上期为 0 时 <code>pct</code> 返回 <code>null</code>（不报错也不给无穷大）。</p>
 <hr>
 <h2>3. 新增（最容易出错）</h2>
 <p><strong>先预览，再提交</strong>：</p>

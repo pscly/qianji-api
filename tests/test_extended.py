@@ -517,3 +517,107 @@ def test_create_bill_different_key_creates_again(tmp_path, monkeypatch):
     svc.create_bill(payload, idempotency_key="k1")
     svc.create_bill(payload, idempotency_key="k2")
     assert calls["n"] == 2
+
+# ---------------- 并发安全 ----------------
+
+def test_concurrent_id_generation_unique(tmp_path):
+    """并发生成 ID 不能撞。"""
+    import concurrent.futures
+
+    svc = QianjiService(str(tmp_path / "t.db"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        ids = list(ex.map(lambda _: svc._next_bill_id(), range(200)))
+    assert len(set(ids)) == 200
+    assert all(len(i) == 19 for i in ids)
+
+
+def test_concurrent_upsert_and_query(tmp_path):
+    """多线程同时写和读不能炸（sqlite 连接是每线程一个）。"""
+    import concurrent.futures
+
+    svc = QianjiService(str(tmp_path / "t.db"))
+    base = 1796000000
+
+    def writer(start):
+        rows = [
+            {"id": str(1900000000000000000 + start + i), "userid": "u", "type": 0,
+             "money": 1.0, "cateid": 1, "assetid": 2, "bookid": -1,
+             "time": base + i, "createtime": base + i, "status": 1, "remark": f"w{start}-{i}"}
+            for i in range(30)
+        ]
+        svc.store.upsert_bills(rows)
+        return len(rows)
+
+    def reader(_):
+        return svc.store.count_bills()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        writes = list(ex.map(writer, [0, 100, 200, 300]))
+        reads = list(ex.map(reader, range(20)))
+
+    assert sum(writes) == 120
+    assert all(isinstance(r, int) for r in reads)
+    assert svc.store.count_bills() == 120
+
+# ---------------- 环比 ----------------
+
+def _mk_month_bills(tmp_path, months):
+    """造某几个月的数据，每月一笔固定金额。"""
+    from datetime import datetime, timedelta, timezone
+
+    CN = timezone(timedelta(hours=8))
+    svc = QianjiService(str(tmp_path / "t.db"))
+    rows = []
+    for i, (y, m, amount) in enumerate(months):
+        ts = int(datetime(y, m, 15, 12, tzinfo=CN).timestamp())
+        rows.append({
+            "id": str(1900000000000000000 + i), "userid": "u", "type": 0,
+            "money": amount, "cateid": 1, "assetid": 2, "bookid": -1,
+            "time": ts, "createtime": ts, "status": 1, "remark": f"m{y}{m}",
+        })
+    svc.store.upsert_bills(rows)
+    return svc
+
+
+def test_compare_computes_delta(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 11, 100.0), (2026, 12, 150.0)])
+    r = svc.compare("2026-12-01", "2026-12-31")
+    assert r["expense"]["current"] == 150.0
+    assert r["expense"]["previous"] == 100.0
+    assert r["expense"]["diff"] == 50.0
+    assert r["expense"]["pct"] == 50.0
+
+
+def test_compare_previous_range_is_adjacent(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 11, 100.0)])
+    r = svc.compare("2026-12-01", "2026-12-31")
+    # 上期结束应紧挨本期开始的前一天
+    assert r["previous_range"]["until"] == "2026-11-30"
+    assert r["current_range"]["since"] == "2026-12-01"
+
+
+def test_compare_zero_previous_no_division_error(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 12, 150.0)])
+    r = svc.compare("2026-12-01", "2026-12-31")
+    assert r["expense"]["previous"] == 0
+    assert r["expense"]["pct"] is None      # 上期为 0 时不给百分比，避免除零
+    assert r["expense"]["diff"] == 150.0
+
+
+def test_compare_requires_both_bounds(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 12, 1.0)])
+    with pytest.raises(ValueError):
+        svc.compare("2026-12-01", None)
+
+
+def test_digest_includes_biggest_and_previous(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 11, 50.0), (2026, 12, 300.0)])
+    d = svc.digest(since="2026-12-01", until="2026-12-31")
+    assert d["biggest_expense"]["money"] == 300.0
+    assert d["previous"]["summary"]["expense"] == 50.0
+
+
+def test_digest_without_range_has_no_previous(tmp_path):
+    svc = _mk_month_bills(tmp_path, [(2026, 12, 10.0)])
+    d = svc.digest()
+    assert "previous" not in d
