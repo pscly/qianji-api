@@ -1163,6 +1163,10 @@ async function openDetail(id){
 
 async function undoBill(id){
   if (offlineGuard()) return;
+  await withBusy("undo," + id, () => _undoBillInner(id));
+}
+
+async function _undoBillInner(id){
   let preview;
   try { preview = await api(`/api/v1/bills/${encodeURIComponent(id)}/undo?dry_run=true`, { method: "POST" }); }
   catch (e) { toast("无法撤销：" + e.message, "err"); return; }
@@ -1846,8 +1850,21 @@ function buildPatch(bill){
   return patch;
 }
 
+/** 写操作的连点保护：同名操作在完成前不再进入。 */
+const _busy = new Set();
+async function withBusy(name, fn){
+  if (_busy.has(name)) return;
+  _busy.add(name);
+  try { return await fn(); }
+  finally { _busy.delete(name); }
+}
+
 async function saveEdit(bill){
   if (offlineGuard()) return;
+  await withBusy("edit," + bill.id, () => _saveEditInner(bill));
+}
+
+async function _saveEditInner(bill){
   const patch = buildPatch(bill);
   if (!Object.keys(patch).length){ closeModal(); toast("没有改动"); return; }
 
@@ -1927,21 +1944,29 @@ function bulkDialog(kind){
     else if (kind === "asset") patch = { assetid: Number(raw) };
     else patch = { book_id: Number(raw) };
 
-    try {
-      const prev = await api("/api/v1/bills/batch?dry_run=true", { method: "POST", body: JSON.stringify({ ids, patch }) });
-      const ok = await confirmDialog(
-        `确认批量修改 ${prev.matched} 条账单？`,
-        `将把 ${label} 改为目标值。${prev.missing && prev.missing.length ? `\n有 ${prev.missing.length} 条本地找不到，会跳过。` : ""}`,
-        "确认提交",
-      );
-      if (!ok) return;
-      const r = await api("/api/v1/bills/batch", { method: "POST", body: JSON.stringify({ ids, patch }) });
-      closeModal();
-      state.selected.clear();
-      updateBatchBar();
-      toast(`已修改 ${r.updated} 条`, "ok");
-      await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
-    } catch (e) { toast("批量修改失败：" + e.message, "err"); }
+    // 连点保护：批量改的是多条，重复提交代价更大
+    await withBusy("bulk", async () => {
+      const btn = $("bulkOk");
+      if (btn){ btn.disabled = true; btn.textContent = "处理中…"; }
+      try {
+        const prev = await api("/api/v1/bills/batch?dry_run=true", { method: "POST", body: JSON.stringify({ ids, patch }) });
+        const ok = await confirmDialog(
+          `确认批量修改 ${prev.matched} 条账单？`,
+          `将把 ${label} 改为目标值。${prev.missing && prev.missing.length ? `\n有 ${prev.missing.length} 条本地找不到，会跳过。` : ""}`,
+          "确认提交",
+        );
+        if (!ok) return;
+        const r = await api("/api/v1/bills/batch", { method: "POST", body: JSON.stringify({ ids, patch }) });
+        closeModal();
+        state.selected.clear();
+        updateBatchBar();
+        toast(`已修改 ${r.updated} 条`, "ok");
+        await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
+      } catch (e) {
+        toast("批量修改失败：" + e.message, "err");
+        if (btn){ btn.disabled = false; btn.textContent = "预览并提交"; }
+      }
+    });
   };
 }
 $("btnBulkCate").onclick = () => bulkDialog("cate");
