@@ -192,7 +192,16 @@ DELETE /api/v1/bills/{id}                  # 真删</pre>
 <pre>POST /api/v1/backup                      # 立即备份
 GET  /api/v1/backup                      # 看备份列表
 POST /api/v1/backup/{name}/restore?confirm=true   # 从备份恢复</pre>
-<p>服务启动时和每 24 小时会自动备份。恢复前会自动给当前库做一份安全副本。</p>
+<ul>
+<li>服务启动时、以及之后每 24 小时会自动备份，保留最近 14 份</li>
+<li>恢复前会自动给当前库做一份安全副本，恢复错了还能退回去</li>
+<li>恢复必须显式带 <code>confirm=true</code>，否则 400</li>
+</ul>
+<p>CLI：</p>
+<pre>qianji backup                                  # 立即备份
+qianji backup --list                           # 看列表
+qianji backup --restore &lt;备份文件名&gt; --yes      # 恢复（会覆盖当前库）</pre>
+<p><code>--restore</code> 不带 <code>--yes</code> 时会拒绝执行并提示，避免误操作。</p>
 <hr>
 <h2>8. 图片</h2>
 <pre>GET /api/v1/bills/{id}/images            # 拿到三种尺寸的直链

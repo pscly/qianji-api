@@ -188,7 +188,19 @@ GET  /api/v1/backup                      # 看备份列表
 POST /api/v1/backup/{name}/restore?confirm=true   # 从备份恢复
 ```
 
-服务启动时和每 24 小时会自动备份。恢复前会自动给当前库做一份安全副本。
+- 服务启动时、以及之后每 24 小时会自动备份，保留最近 14 份
+- 恢复前会自动给当前库做一份安全副本，恢复错了还能退回去
+- 恢复必须显式带 `confirm=true`，否则 400
+
+CLI：
+
+```bash
+qianji backup                                  # 立即备份
+qianji backup --list                           # 看列表
+qianji backup --restore <备份文件名> --yes      # 恢复（会覆盖当前库）
+```
+
+`--restore` 不带 `--yes` 时会拒绝执行并提示，避免误操作。
 
 ---
 

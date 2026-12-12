@@ -392,14 +392,33 @@ def cmd_import_local(api: Api, args) -> int:
 
 
 def cmd_backup(api: Api, args) -> int:
+    if args.restore:
+        name = args.restore
+        # 恢复会覆盖当前库，先确认
+        if not args.yes:
+            print(f"将从备份 {name} 恢复，当前库会被覆盖。", file=sys.stderr)
+            print("确认请加 --yes", file=sys.stderr)
+            return 2
+        data = api.post(f"/api/v1/backup/{urllib.parse.quote(name)}/restore?confirm=true")
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print(f"已从 {data.get('restored')} 恢复")
+            if data.get("safety_copy"):
+                print(f"恢复前的副本：{data['safety_copy']}")
+            print(f"当前条数：{data.get('cached_bills')}")
+        return 0
+
     if args.list:
         data = api.get("/api/v1/backup")
         if args.json:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
-            for it in data.get("items") or []:
+            items = data.get("items") or []
+            print(f"备份目录 {data.get('backup_dir')}")
+            for it in items:
                 print(f"  {it.get('name')}  {it.get('size')} 字节")
-            if not (data.get("items") or []):
+            if not items:
                 print("(还没有备份)")
         return 0
     data = api.post("/api/v1/backup")
@@ -681,8 +700,10 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("bill_id")
     rs.add_argument("--dry-run", action="store_true", dest="dry_run")
 
-    bk = sub.add_parser("backup", help="立即备份 / 查看备份列表", parents=[common])
+    bk = sub.add_parser("backup", help="立即备份 / 查看列表 / 从备份恢复", parents=[common])
     bk.add_argument("--list", action="store_true", help="只看列表，不新建备份")
+    bk.add_argument("--restore", metavar="NAME", help="从指定备份恢复（会覆盖当前库）")
+    bk.add_argument("--yes", action="store_true", help="配合 --restore，跳过确认提示")
 
     lg = sub.add_parser("login", help="登录钱迹账号", parents=[common])
     lg.add_argument("--email")
