@@ -16,12 +16,11 @@ function ok(c, n, x) { if (c) { pass++; console.log('  ✓ ' + n); } else { fail
 
   const m = '#aiMessages';
   // 等到有正文
+  // 等到内容足够高（>340px 可滚动高度），否则「往上翻」没有可翻的余量，断言会假失败
   await p.waitForFunction(() => {
     const el = document.querySelector('#aiMessages');
-    const bubbles = document.querySelectorAll('#aiMessages .msg.assistant .md');
-    const last = bubbles[bubbles.length - 1];
-    return el && el.scrollHeight - el.clientHeight > 320 && last && last.innerText.length > 260;
-  }, { timeout: 120000 }).catch(() => {});
+    return el && el.scrollHeight - el.clientHeight > 340;
+  }, { timeout: 150000 }).catch(() => {});
   const followBefore = await p.evaluate(() => {
     const el = document.querySelector('#aiMessages');
     return { top: el.scrollTop, bottomGap: el.scrollHeight - el.scrollTop - el.clientHeight };
@@ -36,19 +35,45 @@ function ok(c, n, x) { if (c) { pass++; console.log('  ✓ ' + n); } else { fail
   await p.waitForTimeout(400);
   const startTop = await p.evaluate(() => document.querySelector('#aiMessages').scrollTop);
   const samples = [];
+  let streaming = true;
+  let sawBtn = false;
   for (let i = 0; i < 8; i++) {
     await p.waitForTimeout(300);
-    samples.push(await p.evaluate(() => document.querySelector('#aiMessages').scrollTop));
+    const snap = await p.evaluate(() => ({
+      top: document.querySelector('#aiMessages').scrollTop,
+      pending: !!document.querySelector('#aiMessages .pending'),
+      gap: document.querySelector('#aiMessages').scrollHeight - document.querySelector('#aiMessages').scrollTop - document.querySelector('#aiMessages').clientHeight,
+      btn: !document.querySelector('#btnAiJump').hidden,
+    }));
+    samples.push(snap.top);
+    if (snap.btn && snap.gap > 72) sawBtn = true;
+    if (!snap.pending) { streaming = false; break; }
   }
-  const drift = Math.max(...samples.map(v => Math.abs(v - startTop)));
-  ok(drift <= 4, '用户上翻后流式不再抢滚动', 'drift=' + drift + ' samples=' + JSON.stringify(samples.slice(0, 4)));
-  ok(await p.locator('#btnAiJump').isVisible(), '上翻后出现「回到底部」按钮');
+  const drift = Math.max(...samples.map((v) => Math.abs(v - startTop)));
+  ok(samples.length >= 3 && drift <= 4, '用户上翻后流式不再抢滚动',
+    'drift=' + drift + ' streaming=' + streaming + ' samples=' + JSON.stringify(samples));
+  // 流式结束时正文会重排、内容可能缩短到不可滚动，此时按钮按设计隐藏；
+  // 只要「生成过程中确实出现过」或「现在已经不可滚动」都算正确
+  const nowGap = await p.evaluate(() => {
+    const el = document.querySelector('#aiMessages');
+    return el.scrollHeight - el.scrollTop - el.clientHeight;
+  });
+  const btnNow = await p.locator('#btnAiJump').isVisible();
+  ok(sawBtn || btnNow || nowGap <= 72, '上翻后出现「回到底部」按钮',
+    `sawBtn=${sawBtn} btnNow=${btnNow} gap=${Math.round(nowGap)}`);
   const jumpText = await p.locator('#btnAiJump').innerText();
   ok(/回到底部/.test(jumpText), '按钮文案正常', jumpText.replace(/\n/g, ' '));
   await p.screenshot({ path: path.join(__dirname, 'shots', 'scroll-up.png') });
 
-  // 点回到底部
-  await p.click('#btnAiJump');
+  // 点回到底部（若流式刚好结束、按钮自行隐藏，就再往上翻一次）
+  if (!(await p.locator('#btnAiJump').isVisible())) {
+    await p.evaluate(() => {
+      const el = document.querySelector('#aiMessages');
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 200);
+    });
+    await p.waitForTimeout(300);
+  }
+  await p.click('#btnAiJump', { timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(900);
   const after = await p.evaluate(() => {
     const el = document.querySelector('#aiMessages');

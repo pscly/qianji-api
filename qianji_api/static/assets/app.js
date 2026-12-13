@@ -74,6 +74,11 @@
     auditPage: 0,
     loaded: {},
     ovMonth: null,
+    insights: null,
+    budget: null,
+    auditTotal: null,
+    aiConversations: null,
+    catLegend: [],
   };
 
   /* ================= API ================= */
@@ -364,6 +369,136 @@
     gotoBills({ since: d, until: d, note: `已切到 ${d} 的账单` });
   }
 
+  /* ---------- 侧栏悬停预览：图标上悬浮即可看数据 ---------- */
+  let navTipEl = null;
+  let navTipTimer = null;
+  let navTipOwner = null;
+
+  function navTipHost() {
+    if (navTipEl && navTipEl.isConnected) return navTipEl;
+    navTipEl = document.getElementById('nav-tip');
+    if (!navTipEl) {
+      navTipEl = document.createElement('div');
+      navTipEl.id = 'nav-tip';
+      navTipEl.setAttribute('role', 'tooltip');
+      navTipEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(navTipEl);
+    }
+    return navTipEl;
+  }
+
+  function navRows(view) {
+    const ov = state.overview || {};
+    const tm = ov.this_month || {};
+    const ins = state.insights || {};
+    const bud = state.budget || {};
+    const meta = state.meta || {};
+    const rows = {
+      overview: [
+        ['净资产', yuan(ov.net_worth != null ? ov.net_worth : (ov.assets_total || 0) - (ov.debt_total || 0))],
+        ['本月支出', yuan(tm.expense)],
+        ['本月收入', yuan(tm.income)],
+        ['账单总数', `${ov.cached_bills || 0} 条`],
+      ],
+      bills: [
+        ['缓存账单', `${ov.cached_bills || 0} 条`],
+        ['本月笔数', `${tm.count || 0} 笔`],
+        ['账本', `${(meta.books || []).length} 个`],
+        ['最近同步', ov.last_sync_at ? relative(ov.last_sync_at) : '—'],
+      ],
+      analysis: [
+        ['本月日均', yuan(ins.month_daily_avg)],
+        ['环比上月', ins.mom_change_pct == null ? '—' : pct(ins.mom_change_pct)],
+        ['本月最大单笔', ins.biggest_month_expense ? yuan(ins.biggest_month_expense.money) : '—'],
+        ['异常支出', `${(ins.anomalies || []).length} 笔`],
+      ],
+      budget: bud.total_budget != null
+        ? [
+            ['预算总额', yuan(bud.total_budget)],
+            ['已用', yuan(bud.total_used)],
+            ['剩余', yuan(bud.total_remaining)],
+            ['使用率', bud.total_used_pct == null ? '—' : bud.total_used_pct + '%'],
+          ]
+        : [['预算', '本月未设预算']],
+      history: [
+        ['修改记录', state.auditTotal == null ? '—' : `${state.auditTotal} 条`],
+        ['可撤销', '带快照的记录可直接回滚'],
+      ],
+      ai: [
+        ['当前模型', (() => {
+          const el = $('#aiModel');
+          if (el && el.selectedOptions && el.selectedOptions[0]) return el.selectedOptions[0].textContent.trim();
+          return 'DeepSeek V4.1 Flash';
+        })()],
+        ['历史对话', state.aiConversations == null ? '—' : `${state.aiConversations} 个`],
+        ['知识库', state.knowledge ? `${state.knowledge.bill_count || 0} 条` : '—'],
+      ],
+    };
+    return rows[view] || [];
+  }
+
+  const NAV_HINT = {
+    overview: '本月收支、净资产与最近账单',
+    bills: '筛选、查看、修改与批量操作',
+    analysis: '分类、趋势、习惯与异常',
+    budget: '预算额度 vs 实际支出',
+    history: '每次修改都留快照',
+    ai: '问账单、看花费、出建议',
+  };
+
+  function showNavTip(el) {
+    const view = el.dataset.view;
+    if (!view) return;
+    const tip = navTipHost();
+    const rows = navRows(view);
+    const badge = el.querySelector('svg') ? '' : '';
+    tip.innerHTML = `
+      <div class="nt-head"><b>${esc(VIEW_META[view] ? VIEW_META[view][0] : view)}</b>${badge}<i>点击打开</i></div>
+      <div class="nt-sub">${esc(NAV_HINT[view] || '')}</div>
+      <div class="nt-rows">${rows.map(([k, v]) => `<span><em>${esc(k)}</em><b>${esc(v)}</b></span>`).join('')}</div>`;
+    tip.classList.add('is-show');
+    tip.setAttribute('aria-hidden', 'false');
+    const r = el.getBoundingClientRect();
+    const w = tip.offsetWidth || 220;
+    const h = tip.offsetHeight || 120;
+    const pad = 8;
+    let x = r.right + 10;
+    if (x + w > window.innerWidth - pad) x = Math.max(pad, r.left - w - 10);
+    let y = r.top + r.height / 2 - h / 2;
+    // 贴顶时可下移，但不要压住顶栏标题（顶栏 64px）
+    y = Math.min(Math.max(72, y), window.innerHeight - h - pad);
+    tip.style.left = Math.round(x) + 'px';
+    tip.style.top = Math.round(y) + 'px';
+    navTipOwner = el;
+    el.setAttribute('aria-describedby', 'nav-tip');
+  }
+
+  function hideNavTip() {
+    clearTimeout(navTipTimer);
+    navTipTimer = null;
+    if (navTipOwner) navTipOwner.removeAttribute('aria-describedby');
+    navTipOwner = null;
+    if (navTipEl) {
+      navTipEl.classList.remove('is-show');
+      navTipEl.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function bindNavTips() {
+    $$('.nav-item[data-view]').forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        clearTimeout(navTipTimer);
+        navTipTimer = setTimeout(() => showNavTip(el), 140);
+      });
+      el.addEventListener('mouseleave', hideNavTip);
+      el.addEventListener('focus', () => showNavTip(el));
+      el.addEventListener('blur', hideNavTip);
+      el.addEventListener('click', hideNavTip);
+    });
+    window.addEventListener('scroll', hideNavTip, { passive: true, capture: true });
+    window.addEventListener('resize', hideNavTip, { passive: true });
+  }
+
   /* ================= 概览 ================= */
   async function renderOverview(lazy) {
     if (lazy) return loadOverview();
@@ -384,6 +519,8 @@
       ]);
 
       state.overview = ov;
+      state.insights = ins || null;
+      state.budget = budget || null;
       const funds = ov.assets_total || 0;
       const debt = ov.debt_total || 0;
       const net = ov.net_worth != null ? ov.net_worth : funds - debt;
@@ -443,9 +580,7 @@
           else drillCategory(p.item, state.ovMonth || monthKey());
         },
       });
-      $('#ovCatLegend').innerHTML = catItems.length
-        ? catItems.slice(0, 6).map((c, i) => `<li><i class="dot c${i % 8}"></i><span>${esc(c.name)}</span><b>${yuan(c.amount)}</b></li>`).join('')
-        : '<li class="muted">本月还没有支出记录</li>';
+      renderCatLegend(catItems.slice(0, 6), ovMonth);
       $('#ovCatHint').textContent = ov.month ? ov.month.replace('-', ' 年 ') + ' 月分类占比' : '本月分类占比';
 
       renderBillList($('#ovRecent'), recent.items || []);
@@ -466,6 +601,33 @@
       if (e.status === 401) { showGate({}); return; }
       toast('概览加载失败：' + e.message, 'err');
     }
+  }
+
+  /* 分类图例：悬停高亮该分类，点击直接筛该分类账单 */
+  function renderCatLegend(items, month) {
+    const host = $('#ovCatLegend');
+    if (!host) return;
+    if (!items.length) {
+      host.innerHTML = '<li class="muted">本月还没有支出记录</li>';
+      return;
+    }
+    const total = items.reduce((sum, c) => sum + (Number(c.amount) || 0), 0) || 1;
+    host.innerHTML = items.map((c, i) => `
+      <li class="legend-row" data-i="${i}" tabindex="0" role="button"
+          title="${esc(c.name)}：点击查看这个分类的账单">
+        <i class="dot c${i % 8}"></i>
+        <span>${esc(c.name)}</span>
+        <em>${((Number(c.amount) || 0) / total * 100).toFixed(1)}%</em>
+        <b>${yuan(c.amount)}</b>
+      </li>`).join('');
+    $$('.legend-row', host).forEach((row) => {
+      const item = items[Number(row.dataset.i)];
+      const go = () => drillCategory(item, month);
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+      });
+    });
   }
 
   function monthKey() {
@@ -821,6 +983,7 @@
         </tr>`;
       }).join('');
       $$('#auditBody [data-undo]').forEach((b) => b.addEventListener('click', () => undoBill(b.dataset.undo)));
+      state.auditTotal = r.total || 0;
       $('#auditPagerInfo').textContent = `第 ${state.auditPage + 1} 页 · 共 ${r.total || 0} 条`;
       $('#auditPrev').disabled = state.auditPage <= 0;
       $('#auditNext').disabled = (state.auditPage + 1) * limit >= (r.total || 0);
@@ -1177,6 +1340,7 @@
 
   /* ================= 绑定 ================= */
   function bindChrome() {
+    bindNavTips();
     $$('.nav-item[data-view]').forEach((el) => el.addEventListener('click', () => {
       setView(el.dataset.view);
       document.body.classList.remove('sidebar-open');
@@ -1221,6 +1385,20 @@
       toast('跟随系统主题');
     };
     $('#btnPrivacy').onclick = () => { state.privacy = !state.privacy; applyPrivacy(); };
+    // 概览洞察卡：点一下去看对应明细
+    $$('#ovInsights [data-insight]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const kind = card.dataset.insight;
+        if (kind === 'streak') { setView('analysis'); return; }
+        const b = monthBounds(state.ovMonth || monthKey());
+        if (kind === 'biggest') {
+          gotoBills({ since: b && b.since, until: b && b.until, note: '已切到本月账单，可按金额排序' });
+          state.order = 'amount_desc';
+          return;
+        }
+        gotoBills({ since: b && b.since, until: b && b.until, note: '已切到本月账单' });
+      });
+    });
     $('#btnMore').onclick = openMore;
     $('#accountBtn').onclick = openAccount;
 
@@ -1312,8 +1490,7 @@
           },
         });
         $('#ovCatHint').textContent = m.replace('-', ' 年 ') + ' 月分类占比';
-        $('#ovCatLegend').innerHTML = mc.slice(0, 6).map((c, i) =>
-          `<li><i class="dot c${i % 8}"></i><span>${esc(c.name)}</span><b>${yuan(c.amount)}</b></li>`).join('');
+        renderCatLegend(mc.slice(0, 6), m);
       }).catch((e) => toast('月度汇总失败：' + e.message, 'err'));
     });
 
@@ -1410,6 +1587,7 @@
   window.QJ = {
     api, qs, state, toast, setView, money, yuan, esc, toDate, toDateTime, relative,
     refreshAll, loadOverview, openBill, closeDrawer, showGate, monthKey,
+    legend: renderCatLegend, drillCategory, drillMonth, drillDay, bindNavTips,
   };
 
   document.addEventListener('DOMContentLoaded', boot);

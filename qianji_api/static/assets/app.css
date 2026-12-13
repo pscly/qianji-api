@@ -3365,3 +3365,74 @@ svg.chart-svg .chart-hit-donut .chart-hit-ring { pointer-events: stroke; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .history-item .h-meta { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+
+/* ---------- 侧栏悬停数据卡 ---------- */
+#nav-tip {
+  position: fixed;
+  z-index: 96;
+  width: 224px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel-solid) 90%, transparent);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  box-shadow: 0 22px 48px -28px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity 130ms var(--ease), transform 130ms var(--ease);
+  pointer-events: none;
+}
+#nav-tip.is-show { opacity: 1; transform: none; }
+#nav-tip .nt-head { display: flex; align-items: baseline; gap: 6px; }
+#nav-tip .nt-head b { font-size: 12.5px; color: var(--text); }
+#nav-tip .nt-head i { margin-left: auto; font-style: normal; font-size: 10px; color: var(--accent); }
+#nav-tip .nt-sub { font-size: 10.5px; color: var(--muted); margin: 2px 0 8px; }
+#nav-tip .nt-rows { display: grid; gap: 4px; }
+#nav-tip .nt-rows span { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+#nav-tip .nt-rows em { font-style: normal; color: var(--muted); }
+#nav-tip .nt-rows b { font-family: var(--mono); font-weight: 500; color: var(--text); }
+
+/* 分类图例：可悬停可点击 */
+.legend-list .legend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 130ms, color 130ms;
+}
+.legend-list .legend-row:hover,
+.legend-list .legend-row:focus-visible {
+  background: var(--panel-hover);
+  outline: none;
+}
+.legend-list .legend-row em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+/* 洞察卡：浮起 + 角标提示可点 */
+.insight-grid .insight {
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms, border-color 150ms, transform 150ms;
+}
+.insight-grid .insight:hover {
+  background: var(--panel-hover);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.insight-grid .insight i {
+  font-style: normal;
+  font-size: 9.5px;
+  color: var(--faint);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 150ms, transform 150ms;
+}
+.insight-grid .insight:hover i { opacity: 1; transform: none; color: var(--accent); }

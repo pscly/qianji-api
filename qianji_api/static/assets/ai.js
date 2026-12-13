@@ -210,6 +210,7 @@
     try {
       const r = await api('/api/v1/ai/conversations?limit=6');
       const items = r.items || [];
+      if (window.QJ && QJ.state) QJ.state.aiConversations = items.length;
       if (!items.length) {
         host.innerHTML = '<p class="muted">还没有对话，问一句就开始了</p>';
         return;

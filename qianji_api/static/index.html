@@ -243,10 +243,10 @@
           <article class="card">
             <header class="card-head"><div><h2>记账洞察</h2><p>消费节奏与异常预警</p></div></header>
             <div class="insight-grid" id="ovInsights">
-              <div class="insight"><span>连续记账</span><b id="ovStreak">—</b></div>
-              <div class="insight"><span>环比上月</span><b id="ovMom">—</b></div>
-              <div class="insight"><span>最大单笔</span><b id="ovBiggest" data-private>—</b></div>
-              <div class="insight"><span>活跃账本</span><b id="ovBooks">—</b></div>
+              <button class="insight" type="button" data-insight="streak" title="看分析页：连续记账与习惯"><span>连续记账</span><b id="ovStreak">—</b><i>习惯趋势 →</i></button>
+              <button class="insight" type="button" data-insight="mom" title="看本月账单"><span>环比上月</span><b id="ovMom">—</b><i>本月账单 →</i></button>
+              <button class="insight" type="button" data-insight="biggest" title="看本月账单（按金额排序）"><span>最大单笔</span><b id="ovBiggest" data-private>—</b><i>按金额看 →</i></button>
+              <button class="insight" type="button" data-insight="books" title="按账本筛选账单"><span>活跃账本</span><b id="ovBooks">—</b><i>按账本 →</i></button>
             </div>
             <div class="anomaly-list" id="ovAnomaly"></div>
           </article>
