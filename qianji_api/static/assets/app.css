@@ -3667,3 +3667,23 @@ svg.chart-svg-trend .chart-crosshair {
     transform: none;
   }
 }
+
+/* ---------- 环形图 / 迷你曲线：与趋势卡一致的卡内提示与读数行 ---------- */
+svg.chart-svg-spark { pointer-events: none; }
+.chart-trend-host svg.chart-svg-donut,
+.chart-trend-host svg.chart-svg-donut * { pointer-events: none; }
+svg.chart-svg-donut rect.chart-arc.is-hot,
+svg.chart-svg-donut circle.chart-arc.is-hot {
+  stroke-width: 20px;
+  opacity: 1;
+}
+.chart-trend-host .chart-tip-local { pointer-events: none; }
+.chart-trend-host .chart-readout .ro-item b.accent { color: var(--accent); }
+
+/* 英雄卡里的读数行：与净资产数字、资产行拉开间距，避免压住文字 */
+.card.hero > .chart-readout {
+  margin: 8px 0 2px;
+}
+.card.hero .hero-axis { margin-top: 8px; }
+/* 支出构成卡：读数行不要挤压环形图 */
+.card:has(> .donut-wrap) > .card-head > .chart-readout { margin-top: 2px; }

@@ -540,7 +540,13 @@
       const months = trend.items || [];
       if (state.overview) state.overview._months = months;
       const expenseSeries = months.map((m) => m.expense || 0);
-      Charts.spark($('#ovSpark'), expenseSeries.length > 1 ? expenseSeries : [0, 0], { height: 68, labels: months.map((m) => m.month) });
+      Charts.spark($('#ovSpark'), expenseSeries.length > 1 ? expenseSeries : [0, 0], {
+        height: 68,
+        labels: months.map((m) => m.month),
+        summaryLabel: '近 12 月支出',
+        valueLabel: '支出',
+        onPick: (p) => { if (p && p.label) drillMonth(String(p.label)); },
+      });
 
       const tm = ov.this_month || {};
       const tmPrev = months.length > 1 ? months[months.length - 2] : null;

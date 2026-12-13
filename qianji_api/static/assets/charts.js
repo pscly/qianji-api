@@ -340,12 +340,17 @@
     if (!host) return;
     resetHostTip(host);
     const o = opts || {};
+    const st = bindCardHost(host);
     const width = Math.max(host.clientWidth || 240, 120);
     const height = o.height || 64;
     const series = (values || []).map((v) => Number(v) || 0);
-    if (series.length < 2) return empty(host);
+    if (series.length < 2) {
+      st.current = null;
+      host.removeAttribute('data-chart-ready');
+      return empty(host);
+    }
     const labels = Array.isArray(o.labels) ? o.labels : null;
-    const pad = 6;
+    const pad = 8;
     const min = Math.min(...series);
     const max = Math.max(...series);
     const span = max - min || 1;
@@ -356,6 +361,7 @@
     const unit = o.unit == null ? '¥' : o.unit;
     const aria = `迷你趋势曲线，共 ${series.length} 个点，最新 ${fmtFull(series[series.length - 1], false, unit)}，范围 ${fmtFull(min, false, unit)} 至 ${fmtFull(max, false, unit)}`;
     const s = svg(width, height, aria);
+    s.setAttribute('class', 'chart-svg chart-svg-spark');
     const id = 'sg' + Math.random().toString(36).slice(2, 8);
     const defs = el('defs', {}, s);
     const grad = el('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' }, defs);
@@ -374,49 +380,83 @@
     }, s);
 
     const guide = el('g', { class: 'chart-guide' }, s);
+    const cross = el('line', { x1: 0, y1: 0, x2: 0, y2: height, class: 'chart-crosshair' }, guide);
     const halo = el('circle', { cx: 0, cy: 0, r: '6', class: 'chart-dot-halo' }, guide);
     const dot = el('circle', { cx: 0, cy: 0, r: '3', class: 'chart-dot' }, guide);
 
-    const hit = el('rect', {
-      x: 0, y: 0, width, height, fill: 'transparent', class: 'chart-hit',
-    }, s);
+    const labelOf = (i) => (labels && labels[i] != null && String(labels[i]) !== '' ? String(labels[i]) : `第 ${i + 1} 个点`);
+    const shortLabel = (i) => {
+      const raw = labelOf(i);
+      const m = String(raw).match(/^\d{4}-(\d{2}-\d{2})$/);
+      return m ? m[1] : raw;
+    };
+    const total = series.reduce((a, b) => a + b, 0);
+    const summaryHtml = o.summaryLabel
+      ? readoutCustom(o.summaryLabel, [
+        { label: '合计', value: fmtFull(total, false, unit) },
+        { label: '均', value: fmtFull(total / series.length, false, unit) },
+      ])
+      : readoutCustom('走势', [
+        { label: '合计', value: fmtFull(total, false, unit) },
+        { label: '均', value: fmtFull(total / series.length, false, unit) },
+      ]);
 
     let hotIdx = -1;
     let hotHtml = '';
-    const clear = () => {
-      if (hotIdx === -1) return;
+    let hotReadout = '';
+    const clearVisual = () => {
       hotIdx = -1;
       hotHtml = '';
+      hotReadout = '';
       guide.classList.remove('is-show');
+      cross.classList.remove('is-show');
       lastDot.classList.remove('is-dim');
     };
 
-    bindInteractive(s, hit, (e) => {
-      const p = svgPoint(s, e, width, height);
-      if (!p) return null;
+    const hitAt = (clientX, clientY) => {
+      const p = svgPoint(s, { clientX, clientY }, width, height);
+      if (!p || p.x < -6 || p.x > width + 6 || p.y < -6 || p.y > height + 6) return null;
       const t = (p.x - pad) / Math.max(1, width - pad * 2);
       const idx = Math.max(0, Math.min(series.length - 1, Math.round(t * (series.length - 1))));
       if (idx !== hotIdx) {
         hotIdx = idx;
         const px = pts[idx][0].toFixed(1);
         const py = pts[idx][1].toFixed(1);
+        cross.setAttribute('x1', px);
+        cross.setAttribute('x2', px);
         halo.setAttribute('cx', px);
         halo.setAttribute('cy', py);
         dot.setAttribute('cx', px);
         dot.setAttribute('cy', py);
         guide.classList.add('is-show');
+        cross.classList.add('is-show');
         lastDot.classList.add('is-dim');
-        const label = labels && labels[idx] != null && String(labels[idx]) !== ''
-          ? String(labels[idx])
-          : `第 ${idx + 1} 个点`;
-        hotHtml = tipHtml(label, [{ dot: 'accent', label: unit === '$' ? '消耗' : '金额', value: fmtFull(series[idx], false, unit) }]);
+        const valueLabel = o.valueLabel || (unit === '$' ? '消耗' : '金额');
+        hotHtml = tipHtml(labelOf(idx), [{
+          dot: 'accent', label: valueLabel, value: fmtFull(series[idx], false, unit),
+        }]);
+        hotReadout = readoutCustom(shortLabel(idx), [
+          { label: valueLabel, value: fmtFull(series[idx], false, unit), tone: 'accent' },
+        ]);
       }
-      const lbl = labels && labels[idx] != null ? String(labels[idx]) : `第 ${idx + 1} 个点`;
-      return { html: hotHtml, pick: { type: 'point', index: idx, label: lbl, value: series[idx] } };
-    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
+      return {
+        index: idx,
+        html: hotHtml,
+        readout: hotReadout,
+        pick: { type: 'point', index: idx, label: labelOf(idx), value: series[idx] },
+      };
+    };
 
     host.innerHTML = '';
     host.appendChild(s);
+    st.noFloat = false;
+    st.current = {
+      svg: s, width, height, items: series, summaryHtml, hitAt, clearVisual,
+      onPick: (opts && opts.onPick) ? ((pick, evt) => opts.onPick(pick, evt)) : null,
+    };
+    trendDebug.renders += 1;
+    host.setAttribute('data-chart-ready', '1');
+    healCardHost(st);
   }
 
   /* 趋势图专用：卡内浮动 tooltip + 常驻读数行 + 宿主容器级持久事件 */
@@ -442,6 +482,13 @@
       + `<span class="ro-item">结余 <b${netCls}>${escapeHtml(fmtFull(net, true))}</b></span>`;
   }
 
+  /* 通用读数行：parts = [{ label, value, tone }] */
+  function readoutCustom(key, parts) {
+    const body = (parts || []).map((p) => `<span class="ro-sep" aria-hidden="true"> · </span>`
+      + `<span class="ro-item">${escapeHtml(p.label)} <b${p.tone ? ` class="${p.tone}"` : ''}>${escapeHtml(p.value)}</b></span>`).join('');
+    return `<span class="ro-key">${escapeHtml(key)}</span>${body}`;
+  }
+
   function positionLocalTip(tip, card, clientX, clientY, isTouch) {
     const cardRect = card.getBoundingClientRect();
     const cardW = card.clientWidth || cardRect.width || 320;
@@ -465,8 +512,13 @@
     const maxX = Math.max(pad, cardW - w - pad);
     x = Math.min(maxX, Math.max(pad, x));
 
-    // 上下翻转 + 夹取在卡片内部
-    let y = py - h - gap;
+    // 上下翻转 + 夹取在卡片内部；卡片较矮（如净资产英雄卡）时优先放在光标下方，
+    // 避免压住上方标题与读数行
+    const preferBelow = cardH < 360;
+    let y = preferBelow ? py + (isTouch ? 20 : 12) : py - h - gap;
+    if (y + h > cardH - pad) {
+      y = py - h - gap;
+    }
     if (y < pad) {
       y = py + (isTouch ? 20 : 16);
     }
@@ -514,7 +566,53 @@
     }
   }
 
-  function ensureTrendHost(host) {
+
+  /* 通用：重绘完成后按上次指针位置自愈（趋势/环形/迷你曲线共用） */
+  function healCardHost(st) {
+    const host = st.host;
+    let healed = false;
+    const hostRect = host.getBoundingClientRect();
+    if (hostRect.width > 0 && hostRect.height > 0) {
+      let healX = null;
+      let healY = null;
+      if (st.lastPoint && st.lastPoint.inside
+          && st.lastPoint.x >= 0 && st.lastPoint.x <= hostRect.width
+          && st.lastPoint.y >= 0 && st.lastPoint.y <= hostRect.height) {
+        healX = hostRect.left + st.lastPoint.x;
+        healY = hostRect.top + st.lastPoint.y;
+      } else if (!st.lastPoint && lastGlobalPointer
+          && lastGlobalPointer.clientX >= hostRect.left && lastGlobalPointer.clientX <= hostRect.right
+          && lastGlobalPointer.clientY >= hostRect.top && lastGlobalPointer.clientY <= hostRect.bottom) {
+        const topEl = document.elementFromPoint
+          ? document.elementFromPoint(lastGlobalPointer.clientX, lastGlobalPointer.clientY)
+          : null;
+        if (!topEl || host.contains(topEl)) {
+          healX = lastGlobalPointer.clientX;
+          healY = lastGlobalPointer.clientY;
+          st.lastPoint = { x: round1(healX - hostRect.left), y: round1(healY - hostRect.top), inside: true };
+          trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: true };
+        }
+      }
+      if (healX != null && healY != null) {
+        healed = st.applyAt(healX, healY, false);
+      }
+    }
+    if (!healed) {
+      trendDebug.lastIndex = -1;
+      if (st.readoutEl && st.current) {
+        const html = st.current.summaryHtml || '';
+        if (st.lastReadoutHtml !== html) {
+          st.readoutEl.innerHTML = html;
+          st.lastReadoutHtml = html;
+        }
+        st.readoutEl.classList.remove('is-active');
+      }
+    }
+    return healed;
+  }
+
+  /* 通用：把一张图升级成「卡内 tooltip + 读数行 + 宿主级持久事件」 */
+  function bindCardHost(host) {
     bindGlobalOnce();
     let st = trendHosts.get(host);
     if (st) {
@@ -522,9 +620,17 @@
       registeredTrendHosts.add(host);
       return st;
     }
+    return ensureTrendHostNew(host);
+  }
 
+  function ensureTrendHost(host) {
+    return bindCardHost(host);
+  }
+
+  function ensureTrendHostNew(host) {
+    bindGlobalOnce();
     host.classList.add('chart-trend-host');
-    st = {
+    const st = {
       host,
       card: null,
       tipEl: null,
@@ -538,6 +644,7 @@
       active: false,
       current: null,
       applyAt: null,
+      noFloat: false,
     };
     trendHosts.set(host, st);
     registeredTrendHosts.add(host);
@@ -570,7 +677,7 @@
         clearTimeout(st.touchTimer);
         st.touchTimer = null;
       }
-      if (st.tipEl && st.card) {
+      if (st.tipEl && st.card && !st.noFloat) {
         if (res.html !== st.lastTipHtml) {
           st.tipEl.innerHTML = res.html;
           st.lastTipHtml = res.html;
@@ -824,57 +931,22 @@
     host.setAttribute('data-chart-ready', '1');
 
     /* 为什么这样能修掉「指针不动就不出数据」的问题：
-       切到「近一月」等异步档位后，host.innerHTML='' 会整颗替换 SVG，而浏览器不会对
-       已经静止停留在容器内的鼠标补发新的 mousemove/pointermove；旧实现又把监听绑在
-       被删掉的 SVG 热区上，导致直到移出去再移回来才有反应。
-       现在监听常驻宿主容器并持续记录容器坐标系下的 st.lastPoint，重绘一完成如果指针
-       仍在容器范围内，立即按旧坐标换算并触发一次命中，无需移动鼠标即可直接出 tooltip 与读数。 */
-    let healed = false;
-    const hostRect = host.getBoundingClientRect();
-    if (hostRect.width > 0 && hostRect.height > 0) {
-      let healX = null;
-      let healY = null;
-      if (st.lastPoint && st.lastPoint.inside
-          && st.lastPoint.x >= 0 && st.lastPoint.x <= hostRect.width
-          && st.lastPoint.y >= 0 && st.lastPoint.y <= hostRect.height) {
-        healX = hostRect.left + st.lastPoint.x;
-        healY = hostRect.top + st.lastPoint.y;
-      } else if (!st.lastPoint && lastGlobalPointer
-          && lastGlobalPointer.clientX >= hostRect.left && lastGlobalPointer.clientX <= hostRect.right
-          && lastGlobalPointer.clientY >= hostRect.top && lastGlobalPointer.clientY <= hostRect.bottom) {
-        const topEl = document.elementFromPoint
-          ? document.elementFromPoint(lastGlobalPointer.clientX, lastGlobalPointer.clientY)
-          : null;
-        if (!topEl || host.contains(topEl)) {
-          healX = lastGlobalPointer.clientX;
-          healY = lastGlobalPointer.clientY;
-          st.lastPoint = {
-            x: round1(healX - hostRect.left),
-            y: round1(healY - hostRect.top),
-            inside: true,
-          };
-          trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: true };
-        }
-      }
-      if (healX != null && healY != null) {
-        healed = st.applyAt(healX, healY, false);
-      }
-    }
-    if (!healed) {
-      trendDebug.lastIndex = -1;
-      if (st.readoutEl) {
-        st.readoutEl.innerHTML = summaryHtml;
-        st.lastReadoutHtml = summaryHtml;
-        st.readoutEl.classList.remove('is-active');
-      }
-    }
+       切档重绘会整颗替换 SVG，浏览器不会对已静止的鼠标补发 pointermove；旧实现把监听
+       绑在被删掉的 SVG 热区上，于是要移出去再移回来才有反应。现在监听常驻宿主容器，
+       重绘完成后按上次指针位置立刻自愈一次，无需移动鼠标即可出 tooltip 与读数。 */
+    healCardHost(st);
   }
 
   /* 环形图 */
   function donut(host, items, opts) {
     if (!host) return;
     resetHostTip(host);
-    if (!items || !items.length) return empty(host);
+    const st = bindCardHost(host);
+    if (!items || !items.length) {
+      st.current = null;
+      host.removeAttribute('data-chart-ready');
+      return empty(host);
+    }
     const fallbackSize = (opts && opts.size) || 200;
     const size = Math.max(Math.min(host.clientWidth || fallbackSize, 240), 150);
     const stroke = 16;
@@ -891,6 +963,7 @@
     const topPct = (((Number(top.amount) || 0) / total) * 100).toFixed(1);
     const aria = `支出分类构成，共 ${items.length} 项合计 ${rawTotal.toFixed(2)} 元，最高为 ${top.name || '未分类'} ${topPct}%`;
     const s = svg(size, size, aria);
+    s.setAttribute('class', 'chart-svg chart-svg-donut');
     el('circle', {
       cx: c, cy: c, r, fill: 'none', stroke: css('--line', '#242a33'),
       'stroke-width': stroke, class: 'chart-track',
@@ -919,6 +992,7 @@
     t2.textContent = '合计';
 
     // 整块 svg 都可交互：环带 → 具体分类；中心与空白 → 本月合计
+    // 交互挂在宿主容器上（不是被重绘替换的 svg），重绘后指针不动也能自愈出数
     const hit = el('g', { class: 'chart-hit chart-hit-donut' }, s);
     el('rect', { x: 0, y: 0, width: size, height: size, fill: 'transparent' }, hit);
     el('circle', {
@@ -926,20 +1000,28 @@
       'stroke-width': stroke + 10, class: 'chart-hit-ring',
     }, hit);
 
-    let hotIdx = -1;
+    const summaryHtml = readoutCustom('本月合计', [
+      { label: '支出', value: fmtFull(rawTotal), tone: 'exp' },
+      { label: '分类', value: `${items.length} 项` },
+      { label: '最高', value: `${top.name || '未分类'} ${topPct}%` },
+    ]);
+
+    let hotIdx = -3;
     let hotHtml = '';
+    let hotReadout = '';
     let hotPick = null;
-    const clear = () => {
-      if (hotIdx === -1) return;
-      hotIdx = -1;
+    const clearVisual = () => {
+      if (hotIdx === -3) return;
+      hotIdx = -3;
       hotHtml = '';
+      hotReadout = '';
       hotPick = null;
       slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim', 'is-picked'));
     };
 
-    bindInteractive(s, hit, (e) => {
+    const hitAt = (clientX, clientY) => {
       if (rawTotal <= 0) return null;
-      const p = svgPoint(s, e, size, size);
+      const p = svgPoint(s, { clientX, clientY }, size, size);
       if (!p) return null;
       const dx = p.x - c;
       const dy = p.y - c;
@@ -963,15 +1045,16 @@
         // 中心 / 环外：显示合计，鼠标扫过也能有反馈
         if (hotIdx !== -2) {
           hotIdx = -2;
-          hotPick = { type: 'total', total: rawTotal, count: items.length, top: top.name || '' };
           slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim'));
+          hotPick = { type: 'total', total: rawTotal, count: items.length, top: top.name || '' };
           hotHtml = tipHtml('本月合计', [
             { dot: 'accent', label: '支出', value: fmtFull(rawTotal) },
             { label: '分类', value: `${items.length} 项` },
             { label: '最高', value: `${top.name || '未分类'} ${topPct}%` },
           ], css('--accent', '#6ee7b7'));
+          hotReadout = summaryHtml;
         }
-        return { html: hotHtml, pick: hotPick };
+        return { index: -2, html: hotHtml, readout: hotReadout, pick: hotPick };
       }
       if (idx !== hotIdx) {
         hotIdx = idx;
@@ -985,12 +1068,24 @@
           { label: '金额', value: fmtFull(sl.amt) },
           { label: '占比', value: `${(sl.frac * 100).toFixed(1)}%` },
         ], sl.color);
+        hotReadout = readoutCustom(String(sl.item.name || '未分类'), [
+          { label: '金额', value: fmtFull(sl.amt), tone: 'accent' },
+          { label: '占比', value: `${(sl.frac * 100).toFixed(1)}%` },
+        ]);
       }
-      return { html: hotHtml, pick: hotPick };
-    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
+      return { index: idx, html: hotHtml, readout: hotReadout, pick: hotPick };
+    };
 
     host.innerHTML = '';
     host.appendChild(s);
+    st.noFloat = true; // 环形图右侧就是图例、上方是读数行：不再叠一个浮动块
+    st.current = {
+      svg: s, width: size, height: size, items, summaryHtml, hitAt, clearVisual,
+      onPick: (opts && opts.onPick) ? ((pick, evt) => opts.onPick(pick, evt)) : null,
+    };
+    trendDebug.renders += 1;
+    host.setAttribute('data-chart-ready', '1');
+    healCardHost(st);
   }
 
   /* 横向条形列表 */

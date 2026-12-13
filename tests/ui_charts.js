@@ -58,19 +58,28 @@ function ok(c, name, extra) {
 
   /* 环形图中心（以前是死区） */
   ok(await hover('#ovDonut svg', 0.5, 0.5), '环形图中心可悬停');
-  t = await tip();
-  ok(t.visible && /合计/.test(t.text) && /支出/.test(t.text), '环形图中心显示合计', JSON.stringify(t));
+  const centerText = await page.evaluate(() => {
+    const ro = document.querySelector('.chart-readout[data-for="ovDonut"]');
+    return ro ? ro.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  ok(/合计/.test(centerText) && /支出/.test(centerText), '环形图中心显示合计', centerText);
   await page.screenshot({ path: path.join(__dirname, 'shots', 'chart-donut-center.png') });
 
   /* 环形图左上角空白（也应有合计） */
   ok(await hover('#ovDonut svg', 0.12, 0.12), '环形图角落可悬停');
-  t = await tip();
-  ok(t.visible && /合计/.test(t.text), '环形图空白区显示合计', JSON.stringify(t));
+  const cornerText = await page.evaluate(() => {
+    const ro = document.querySelector('.chart-readout[data-for="ovDonut"]');
+    return ro ? ro.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  ok(/合计/.test(cornerText), '环形图空白区显示合计', cornerText);
 
   /* 环形图环带 */
   ok(await hover('#ovDonut svg', 0.92, 0.5), '环形图环带可悬停');
-  t = await tip();
-  ok(t.visible && /%/.test(t.text), '环形图环带显示占比', JSON.stringify(t));
+  const ringReadout = await page.evaluate(() => {
+    const ro = document.querySelector('.chart-readout[data-for="ovDonut"]');
+    return ro ? ro.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  ok(/%/.test(ringReadout), '环形图环带显示占比', ringReadout);
 
   /* 点趋势柱下钻到账单 */
   await hover('#ovTrend svg', 0.55, 0.6);
