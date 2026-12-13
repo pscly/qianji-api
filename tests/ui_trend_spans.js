@@ -1,5 +1,5 @@
 /**
- * 趋势卡跨度 × 粒度矩阵回归：本周/本月/近3月/今年/近12月 × 日/周/月
+ * 趋势卡跨度 × 粒度矩阵回归：上周/本周/上月/本月/近3月/今年/近12月 × 日/周/月
  * 验证：可用粒度按钮显隐正确；每格都能出数、悬停有数据；点击下钻范围与粒度一致；选择被记住。
  * 用法：QJ_BASE=http://... QJ_CHROME=/usr/bin/google-chrome node tests/ui_trend_spans.js
  */
@@ -15,7 +15,9 @@ function ok(c, name, extra) {
 }
 
 const SPANS = [
+  { key: 'lastweek', title: '上周', grans: ['day'], minBars: 7, maxBars: 7 },
   { key: 'week', title: '本周', grans: ['day'], minBars: 7, maxBars: 7 },
+  { key: 'lastmonth', title: '上月', grans: ['day', 'week'], minBars: 4, maxBars: 31 },
   { key: 'month', title: '本月', grans: ['day', 'week'], minBars: 4, maxBars: 31 },
   { key: 'quarter', title: '近 3 月', grans: ['day', 'week', 'month'], minBars: 3, maxBars: 92 },
   { key: 'year', title: '今年', grans: ['week', 'month'], minBars: 12, maxBars: 53 },
@@ -54,6 +56,19 @@ const SPANS = [
     let st = await state();
     ok(st.title === span.title, `${span.title}：标题正确`, st.title);
     ok(JSON.stringify(st.shown) === JSON.stringify(span.grans), `${span.title}：可用粒度 = ${span.grans.join('/')}`, JSON.stringify(st.shown));
+
+    // 净资产曲线与支出构成跟随同一跨度
+    const follow = await page.evaluate(() => ({
+      spark: (document.querySelector('.chart-readout[data-for="ovSpark"]') || {}).textContent || '',
+      donut: (document.querySelector('.chart-readout[data-for="ovDonut"]') || {}).textContent || '',
+      hint: (document.querySelector('#ovCatHint') || {}).textContent || '',
+      sparkPts: document.querySelectorAll('#ovSpark svg path').length,
+      slices: document.querySelectorAll('#ovDonut .chart-arc').length,
+    }));
+    ok(follow.spark.includes(span.title), `${span.title}：净资产曲线读数跟随`, follow.spark.slice(0, 26));
+    ok(follow.donut.includes(span.title), `${span.title}：支出构成读数跟随`, follow.donut.slice(0, 26));
+    ok(follow.hint.includes(span.title), `${span.title}：支出构成副标题跟随`, follow.hint);
+    ok(follow.sparkPts > 0 && follow.slices > 0, `${span.title}：两张图都有数据`, JSON.stringify({ sparkPts: follow.sparkPts, slices: follow.slices }));
 
     for (const gran of span.grans) {
       const btn = page.locator(`#ovTrendGran button[data-gran="${gran}"]`);

@@ -394,8 +394,8 @@
     gotoBills({ since: b.since, until: b.until, note: `已切到账单：${month}` });
   }
 
-  function drillCategory(item, month) {
-    const b = monthBounds(month);
+  function drillCategory(item, month, range) {
+    const b = range ? { since: range.since, until: range.until } : monthBounds(month);
     const ids = item && Array.isArray(item.cateids) && item.cateids.length
       ? item.cateids
       : (item && item.cateid != null ? [item.cateid] : null);
@@ -557,10 +557,9 @@
     const book = state.bookId;
     const bq = book != null ? `?book_id=${encodeURIComponent(book)}` : '';
     try {
-      const [ov, trend, cats, ins, budget, recent] = await Promise.all([
+      const [ov, trend, ins, budget, recent] = await Promise.all([
         api('/api/v1/stats/overview' + bq),
         api('/api/v1/stats/trend?months=12' + (book != null ? '&book_id=' + book : '')),
-        api('/api/v1/stats/by-category?since=' + encodeURIComponent(monthStartISO()) + '&until=' + encodeURIComponent(monthEndISO()) + (book != null ? '&book_id=' + book : '')),
         api('/api/v1/stats/insights' + bq).catch(() => null),
         api('/api/v1/budget').catch(() => null),
         api('/api/v1/bills?limit=8&order=time_desc' + (book != null ? '&book_id=' + book : '')).catch(() => ({ items: [] })),
@@ -582,14 +581,6 @@
 
       const months = trend.items || [];
       if (state.overview) state.overview._months = months;
-      const expenseSeries = months.map((m) => m.expense || 0);
-      Charts.spark($('#ovSpark'), expenseSeries.length > 1 ? expenseSeries : [0, 0], {
-        height: 68,
-        labels: months.map((m) => m.month),
-        summaryLabel: '近 12 月支出',
-        valueLabel: '支出',
-        onPick: (p) => { if (p && p.label) drillMonth(String(p.label)); },
-      });
 
       const tm = ov.this_month || {};
       const tmPrev = months.length > 1 ? months[months.length - 2] : null;
@@ -624,17 +615,7 @@
 
       const ovMonth = $('#ovMonth').value || monthKey();
       state.ovMonth = ovMonth;
-      renderTrend(months);
-      const catItems = (cats.items || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0).slice(0, 8);
-      Charts.donut($('#ovDonut'), catItems, {
-        size: 180,
-        onPick: (p) => {
-          if (p.type === 'total') drillMonth(state.ovMonth || monthKey());
-          else drillCategory(p.item, state.ovMonth || monthKey());
-        },
-      });
-      renderCatLegend(catItems.slice(0, 6), ovMonth);
-      $('#ovCatHint').textContent = ov.month ? ov.month.replace('-', ' 年 ') + ' 月分类占比' : '本月分类占比';
+      renderTrend(months); // 趋势 / 净资产曲线 / 支出构成 都由这里按当前跨度驱动
 
       renderBillList($('#ovRecent'), recent.items || []);
 
@@ -657,7 +638,7 @@
   }
 
   /* 分类图例：悬停高亮该分类，点击直接筛该分类账单 */
-  function renderCatLegend(items, month) {
+  function renderCatLegend(items, month, range) {
     const host = $('#ovCatLegend');
     if (!host) return;
     if (!items.length) {
@@ -675,7 +656,7 @@
       </li>`).join('');
     $$('.legend-row', host).forEach((row) => {
       const item = items[Number(row.dataset.i)];
-      const go = () => drillCategory(item, month);
+      const go = () => drillCategory(item, month, range);
       row.addEventListener('click', go);
       row.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
@@ -685,7 +666,9 @@
 
   /* ---------- 概览趋势：近一周 / 近一月 / 近 3 月 / 近 12 月 ---------- */
   const TREND_META = {
+    lastweek: { title: '上周', days: 'lastweek', grans: ['day'], def: 'day' },
     week: { title: '本周', days: 'week', grans: ['day'], def: 'day' },
+    lastmonth: { title: '上月', days: 'lastmonth', grans: ['day', 'week'], def: 'day' },
     month: { title: '本月', days: 'month', grans: ['day', 'week'], def: 'day' },
     quarter: { title: '近 3 月', days: 'quarter', grans: ['day', 'week', 'month'], def: 'week' },
     year: { title: '今年', days: 'year', grans: ['week', 'month'], def: 'month' },
@@ -707,6 +690,17 @@
   function spanRange(kind) {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (kind === 'lastweek') {
+      const s = startOfWeek(today);
+      s.setDate(s.getDate() - 7);
+      const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+      return { since: isoOf(s), until: isoOf(e) };
+    }
+    if (kind === 'lastmonth') {
+      const s = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const e = new Date(now.getFullYear(), now.getMonth(), 0);
+      return { since: isoOf(s), until: isoOf(e) };
+    }
     if (kind === 'week') {
       const s = startOfWeek(today);
       const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
@@ -729,6 +723,63 @@
     const s = new Date(now.getFullYear(), now.getMonth() - 2, 1);
     const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     return { since: isoOf(s), until: isoOf(e) };
+  }
+
+  /* 净资产曲线：跟随趋势卡的跨度 / 粒度 */
+  function renderSpark(items, meta) {
+    const host = $('#ovSpark');
+    if (!host) return;
+    if (!items || items.length < 2) {
+      host.innerHTML = '<div class="chart-empty">这段区间还没有账单</div>';
+      return;
+    }
+    const series = items.map((d) => Number(d.expense) || 0);
+    const total = series.reduce((a, b) => a + b, 0);
+    Charts.spark(host, series, {
+      height: 68,
+      labels: items.map((d) => d.label || d.month),
+      valueLabel: '支出',
+      summaryLabel: `${meta.title}支出`,
+      onPick: (p) => {
+        const it = items[p.index] || {};
+        if (it.since && it.until) {
+          gotoBills({ since: it.since, until: it.until, note: `已切到 ${it.title || it.label} 的账单` });
+        }
+      },
+    });
+  }
+
+  /* 支出构成：跟随趋势卡的区间（分类占比按区间聚，不再固定本月） */
+  function renderDonutFor(range, meta) {
+    const host = $('#ovDonut');
+    if (!host) return;
+    const token = trendRenderToken;
+    const book = state.bookId;
+    api('/api/v1/stats/by-category?since=' + range.since + '&until=' + range.until
+      + (book != null ? '&book_id=' + book : ''))
+      .then((r) => {
+        if (token !== trendRenderToken) return;
+        const items = (r.items || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0);
+        const top = items.slice(0, 8);
+        Charts.donut(host, top, {
+          size: 180,
+          totalLabel: `${meta.title}合计`,
+          onPick: (p) => {
+            if (p.type === 'total') {
+              gotoBills({ since: range.since, until: range.until, note: `已切到 ${meta.title} 的账单` });
+            } else {
+              drillCategory(p.item, null, range);
+            }
+          },
+        });
+        renderCatLegend(top.slice(0, 6), null, range);
+        const hint = $('#ovCatHint');
+        if (hint) hint.textContent = `${meta.title}分类占比`;
+      })
+      .catch(() => {
+        if (token !== trendRenderToken) return;
+        host.innerHTML = '<div class="chart-empty">分类数据加载失败</div>';
+      });
   }
 
   let trendRenderToken = 0;
@@ -770,6 +821,9 @@
         (r.items || []).forEach((d) => { byDay[String(d.date)] = d; });
         const items = buildBuckets(range, gran, byDay);
         Charts.trend(host, items, { onPick: trendPick });
+        // 净资产曲线与支出构成跟随同一跨度 / 粒度
+        renderSpark(items, meta);
+        renderDonutFor(range, meta);
       })
       .catch(() => {
         if (token !== trendRenderToken) return;

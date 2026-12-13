@@ -1015,7 +1015,8 @@
       'stroke-width': stroke + 10, class: 'chart-hit-ring',
     }, hit);
 
-    const summaryHtml = readoutCustom('本月合计', [
+    const totalLabel = (opts && opts.totalLabel) || '本月合计';
+    const summaryHtml = readoutCustom(totalLabel, [
       { label: '支出', value: fmtFull(rawTotal), tone: 'exp' },
       { label: '分类', value: `${items.length} 项` },
       { label: '最高', value: `${top.name || '未分类'} ${topPct}%` },
@@ -1065,7 +1066,7 @@
           hotIdx = -2;
           slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim'));
           hotPick = { type: 'total', total: rawTotal, count: items.length, top: top.name || '' };
-          hotHtml = tipHtml('本月合计', [
+          hotHtml = tipHtml(totalLabel, [
             { dot: 'accent', label: '支出', value: fmtFull(rawTotal) },
             { label: '分类', value: `${items.length} 项` },
             { label: '最高', value: `${top.name || '未分类'} ${topPct}%` },
