@@ -487,6 +487,11 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.5.4</code></td><td>修手机侧栏：打开抽屉时遮罩把整块（包括侧栏）糊住——根因 <code>.shell</code> 的 <code>z-index:1</code> 建了层叠上下文，侧栏 z-index 80 也被压在遮罩 79 下；改为窄屏 <code>z-index:auto</code>。同时补：打开时锁背景滚动、点外部/ Esc 关闭且不误触下层、<code>aria-expanded</code> 同步、100dvh + 安全区；修 Esc 空按导致抽屉 <code>innerHTML of null</code> 报错。</td></tr>
+          <tr><td><code>v4.5.3</code></td><td>修 AI 对话流式时的滚动抽搐：正文改为 80ms 合并重绘、去掉 smooth 自动滚动；只有贴着底部才自动跟随，用户往上翻就停住并出现「有新内容 · 回到底部」悬浮按钮。</td></tr>
+          <tr><td><code>v4.5.2</code></td><td>AI 出厂默认改为 <b>DeepSeek V4.1 Flash</b>；新增 <code>POST /api/v1/ai/model</code>，用户切过的模型写进服务端（<code>ai_last_model</code>），下次打开优先沿用，不再被固定默认覆盖。</td></tr>
+          <tr><td><code>v4.5.1</code></td><td>图表交互：悬停显示具体数值（趋势/环形/星期/预算节奏/迷你曲线），带跟随光标的玻璃 tooltip；AI 默认模型改为 <b>DeepSeek V4 Pro</b>，模型下拉新增 DeepSeek V4.1 Flash。</td></tr>
+          <tr><td><code>v4.5.0</code></td><td>新增<b>AI 助手</b>独立栏目：<code>POST /api/v1/ai/chat</code>（SSE 流式 + 工具调用）让模型直接查本地账单；<code>/ai/knowledge</code> 注入知识库快照、<code>/ai/usage</code> 看中转站余额与消耗、<code>/ai/conversations</code> 管历史。凭证只用服务端 <code>QIANJI_AI_API_KEY</code>。网页重做为六视图 + 液态玻璃设计系统（概览 / 账单 / 分析 / 预算 / 历史 / AI），新增本月支出节奏预测。</td></tr>
           <tr><td><code>v4.4.0</code></td><td>新增<b>预算</b>：<code>GET /api/v1/budget</code> 给出额度 vs 实际支出（含 used/remaining/used_pct/status 三档），<code>/budget/months</code> 列出设过预算的月份；CLI 加 <code>budget</code> 命令；网页新增「预算」页（月份切换 + 进度条）。<b>预算数据来自客户端库</b>（上游 <code>budget/list</code> 参数未逆出），<code>import-local</code> 会一并导入并写入新表 <code>budget</code>；compose 增加客户端库只读挂载。</td></tr>
           <tr><td><code>v4.3.0</code></td><td>新增<b>账单新增与删除</b>：<code>POST /api/v1/bills</code>（含 dry-run 预览）、<code>batch-create</code>、<code>DELETE /bills/{id}</code>、<code>batch-delete</code>、<code>POST /bills/{id}/restore</code>（从删除审计重建）。逆向确认删除通道是 <code>bill/syncall</code> 的 <b>dellist</b>（改 status 无效）。CLI 增加 <code>add</code> / <code>add-batch</code> / <code>delete</code> / <code>restore</code>；网页顶部加「记一笔」，带确认预览且分类只列当前账本的。</td></tr>
           <tr><td><code>v4.2.0</code></td><td>新增 <code>/api/v1/balance</code> 资产负债表：按 <code>type</code> 区分资金账户与信用账户、尊重 <code>incount</code>（是否计入总资产），给出资产 / 负债 / 净资产与信用卡额度使用率；<code>overview</code> 增加 <code>debt_total</code> / <code>net_worth</code>。新增<b>当前账本上下文</b>：切换后顶部标记、统计卡、趋势图、分析页全部跟随并记住选择。修：月度趋势取的是「数据里最后 N 个月」而不是「当前月往前 N 个月」，账本久未记账时显示成几年前的乱序月份；<code>trend</code> / <code>weekday</code> / <code>insights</code> / <code>overview</code> 不支持账本参数。</td></tr>
@@ -927,6 +932,49 @@ X-Image-Source: cache      ← cache 表示命中本地缓存，network 表示�
     resp:`{"ok": true, "result": {"ec": 200, "data": {"list": [{"id": 1743872302548, "name": "现金"}]}}}` },
 
   /* ---------- 运维 ---------- */
+
+  /* ---------------- AI ---------------- */
+  { grp:"AI 助手", id:"ai-config", m:"GET", p:"/api/v1/ai/config", d:"AI 是否启用、可用模型列表、出厂默认与用户上次选择的模型（last_model 优先）。密钥只在服务端，不会下发。", params:[],
+    resp:`{"ok": true, "enabled": true, "host": "sub.svpai.net",
+  "default_model": "deepseek-v4.1-flash", "last_model": "deepseek-v4.1-flash",
+  "models": [{"id": "deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash", "note": "默认 · 更快更省，工具调用稳"}]}` },
+
+  { grp:"AI 助手", id:"ai-model", m:"POST", p:"/api/v1/ai/model", d:"记住用户选择的模型（写入服务端 kv）。下次打开（换浏览器/设备）时 /ai/config 的 last_model 就是它。", params:[["model","string","是","模型 id，最长 64 字符"]],
+    body:{model:"deepseek-v4.1-flash"},
+    resp:`{"ok": true, "model": "deepseek-v4-pro", "stored": true}` },
+
+  { grp:"AI 助手", id:"ai-usage", m:"GET", p:"/api/v1/ai/usage", d:"中转站余额与每日消耗（上游 /v1/usage），附本地 token 账。60 秒缓存，加 refresh=true 强刷。",
+    params:[["refresh","bool","否","true 绕过缓存重新拉取"]],
+    resp:`{"ok": true, "balance": 90150.37, "unit": "USD", "plan": "钱包余额",
+  "today": {"requests": 16, "total_tokens": 14139, "actual_cost": 0.0985},
+  "total": {"actual_cost": 6767.46},
+  "daily": [{"date": "2026-12-12", "actual_cost": 0.23}],
+  "local": {"calls": 4, "total_tokens": 24800}}` },
+
+  { grp:"AI 助手", id:"ai-knowledge", m:"GET", p:"/api/v1/ai/knowledge", d:"账单知识库快照：月度收支、分类 Top、资产、预算、大额支出。直接当模型上下文用，TTL 10 分钟。",
+    params:[["refresh","bool","否","true 重新聚合并写回缓存"]],
+    resp:`{"ok": true, "available": true, "bill_count": 2766,
+  "range": {"first": "2022-02-19", "last": "2026-12-11"},
+  "months": [{"month": "2026-12", "expense": 1576.62, "income": 0.0, "count": 49}],
+  "top_categories": [{"category": "三餐", "expense": 415.55, "count": 22}]}` },
+
+  { grp:"AI 助手", id:"ai-chat", m:"POST", p:"/api/v1/ai/chat", d:"AI 对话，SSE 流式返回，模型会自己调用账单工具。事件：start / reasoning / delta / tool_call / tool_result / usage / done / error。",
+    params:[["messages","array","是","[{role:'user'|'assistant', content:'…'}]，最后一条是用户"],["model","string","否","模型 id，默认用服务端配置"],["conversation_id","string","否","会话 id，不传自动生成"],["persist","bool","否","是否写入本地历史，默认 true"]],
+    body:{messages:[{role:"user",content:"这个月钱都花哪儿了？前三类"}],model:"deepseek-v4.1-flash"},
+    resp:`event: tool_call
+data: {"type":"tool_call","name":"stats_by_category","arguments":{"since":"2026-12-01","until":"2026-12-31"}}
+
+event: delta
+data: {"type":"delta","text":"本月前三类是三餐、衣服、学习"}
+
+event: done
+data: {"type":"done","text":"本月前三类是三餐、衣服、学习……"}` },
+
+  { grp:"AI 助手", id:"ai-convs", m:"GET", p:"/api/v1/ai/conversations", d:"历史会话列表；/{id} 读取某个会话的全部消息，DELETE /{id} 删除。",
+    params:[["limit","int","否","返回条数，默认 30"]], resp:`{"ok": true, "items": [
+  {"conversation_id": "c1a2b3", "title": "这个月钱都花哪儿了", "messages": 4, "updated_at": 1796700000.0}
+]}` },
+
   { grp:"运维", id:"backup", m:"GET", p:"/api/v1/backup", d:"查看备份列表。服务启动时与每 24 小时会自动备份账单库到 data/backups，保留最近 14 份。",
     params:[],
     resp:`{"ok": true, "backup_dir": "/data/backups", "last_backup_at": 1796573584.0,

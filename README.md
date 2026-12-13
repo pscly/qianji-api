@@ -28,7 +28,8 @@
 | **导出** | csv / json / jsonl / md 四种格式，可按任意筛选条件导出 |
 | 审计与备份 | 每次修改留 before/after 快照；每日自动备份，可从备份恢复 |
 | **命令行** | 全部接口都有 CLI，`--json` 输出，方便脚本与 AI 调用 |
-| 页面 | 账单台（三页）+ API 文档站 + Swagger |
+| **AI 助手** | 独立栏目：自然语言问账单，模型自己调工具查库；带中转站余额/消耗看板 |
+| 页面 | 账单台（六个视图）+ API 文档站 + Swagger |
 
 查询、修改、**新增**、**删除**、备份、导出全都有对应的接口与 CLI，方便直接接 AI。
 
@@ -212,6 +213,13 @@ POST   /api/v1/raw/{ctrl}/{act}    透传任意上游接口
 POST   /api/v1/backup              立即备份
 GET    /api/v1/backup              备份列表
 POST   /api/v1/backup/{name}/restore?confirm=true   从备份恢复
+
+GET    /api/v1/ai/config           AI 模型列表、出厂默认与「上次选过的模型」
+POST   /api/v1/ai/model            记住用户选择的模型（跨会话/跨设备）
+GET    /api/v1/ai/usage            中转站余额/每日消耗 + 本地 token 账
+GET    /api/v1/ai/knowledge        账单知识库快照（模型上下文）
+POST   /api/v1/ai/chat             AI 对话（SSE 流式 + 工具调用）
+GET    /api/v1/ai/conversations    历史会话；/{id} 读、DELETE 删
 ```
 
 ### 约定
@@ -247,8 +255,14 @@ python -m qianji_api delete --ids id1,id2
 python -m qianji_api restore 1797092787580000001   # 恢复被删的
 python -m qianji_api import-local                  # 从本机客户端库离线导入
 python -m qianji_api backup --list                 # 备份列表（不带 --list 就是立即备份）
+python -m qianji_api ai-usage                      # 中转站余额 / 今日消耗 / 各模型花费
+python -m qianji_api ai-knowledge                  # 账单知识库快照（直接喂给 Agent 当上下文）
+python -m qianji_api ai-chat "上个月吃饭花了多少"    # 流式对话，工具调用过程可见
 python -m qianji_api serve --port 50011
 ```
+
+`ai-usage` / `ai-knowledge` / `ai-chat` 连的是服务端的 AI 能力，密钥留在服务端，
+所以本机（或任何能访问服务的机器）不需要再配一份模型 Key。
 
 连远程实例：`--base http://host:50011 --api-key <key>`。
 `digest` 输出 Markdown，`bills --json` / `export --format jsonl` 输出机器可读格式。
@@ -257,15 +271,52 @@ python -m qianji_api serve --port 50011
 
 **登录门**：未登录时整页显示登录卡片，填邮箱密码即进入；服务端设了 `QIANJI_API_KEY` 时先要求输入密钥。登录后侧栏左下角显示当前账号，点 ⏻ 可登出（会二次确认）。
 
-**账单台** 左侧三页导航：
+**账单台** 左侧窄栏导航（六个视图）：
 
-- **账单**：统计卡 + 6 月趋势 + 6 列筛选 + 筛选小结 + 表格 + 批量操作 + 详情抽屉 + 编辑预览
-- **分析**：连续记账/日均/环比/最大单笔 + 异常支出提醒 + 分类占比 + 资产分布 + 星期分布 + 12 月趋势
-- **操作历史**：审计记录分页，可跳详情
+- **概览**：净资产 hero + 本月收支 + AI 入口 + 12 月趋势 + 分类环形图 + 最近账单 + 记账洞察
+- **账单**：快捷时间 + 10 字段高级筛选 + 筛选小结 + 表格（排序/多选/批量改）+ 详情抽屉 + 编辑预览
+- **分析**：连续记账/日均/环比/最大单笔 + 异常支出提醒 + 分类榜 + 资产分布 + 星期分布 + 12 月趋势
+- **预算**：月度预算额度 vs 实际，三档进度条（正常/接近/超支）
+- **操作历史**：审计记录分页，可撤销
+- **AI 助手**：左对话右信息栏；工具调用过程可见，余额与知识库实时刷新
 
 **API 文档站** `/api`：侧栏分组导航 + 实时搜索 + 快速上手 + 通用约定 + 错误码 + 分页规则 + 逐端点参数表与示例 + 12 个场景 + 变更记录。
 
 两页都是**单文件、零外部依赖**（无 CDN、无框架、原生 HTML/CSS/ES2022），支持浅/深色与手机窄屏。
+
+## AI 助手
+
+页面右侧「AI 助手」是一个独立栏目：直接用自然语言问账单，不用记接口。默认模型是 DeepSeek V4.1 Flash；切过之后会记住（本机 + 服务端），下次打开还是上次选的。
+
+它做三件事：
+
+1. **知识库注入**：启动时把账单聚合成一份快照（月度收支、分类 Top、资产、预算、大额支出、习惯），
+   拼进 system prompt，常见问题不用查库也能答；TTL 10 分钟，账单被改动后自动失效。
+2. **工具调用**：模型自己决定调哪个工具——`overview` / `query_bills` / `stats_by_category` /
+   `stats_trend` / `stats_daily` / `insights` / `budget` / `balance` / `list_books` /
+   `upstream_usage` / `knowledge`。工具直连本地账单库，返回结构化 JSON；前端能看到每一步调用与命中条数。
+3. **模型记忆**：用户在下拉里切过之后，选择会写进服务端 kv（`ai_last_model`），下次打开（换浏览器/设备也一样）优先用它，其次才是本机 localStorage 与出厂默认。
+4. **用量看板**：读中转站 `GET /v1/usage`，显示余额、今日/累计消耗、每日曲线与各模型花费；
+   本地另记一份 token 账（`ai_ledger`），不依赖上游也能看到自己用了多少。
+
+配置（不填密钥时 AI 栏只展示数据、不回答）：
+
+```bash
+QIANJI_AI_BASE_URL=https://sub.svpai.net/v1   # 任意 OpenAI 兼容网关
+QIANJI_AI_API_KEY=sk-...                       # 只存服务端，前端拿不到
+QIANJI_AI_MODEL=deepseek-v4.1-flash            # 出厂默认；用户切过之后以用户选择为准
+```
+
+接口是 SSE：`POST /api/v1/ai/chat`，事件类型 `start / reasoning / delta / tool_call / tool_result / usage / done / error`，
+方便自己接别的客户端。会话默认落 SQLite（`ai_message`），可列、可读、可删。
+
+命令行也能用同一套能力（适合 Agent / 脚本）：
+
+```bash
+python -m qianji_api ai-usage                 # 我最近花了多少（中转站口径）
+python -m qianji_api ai-knowledge --json      # 账单知识库，喂给别的模型
+python -m qianji_api ai-chat "这个月异常支出有哪些"
+```
 
 ## 离线模式
 

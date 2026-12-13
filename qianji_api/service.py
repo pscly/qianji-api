@@ -39,6 +39,12 @@ from .sign import hash_password
 from .store import Store
 from .sync import ensure_fresh, sync_bills
 
+try:  # requests 是必装依赖；这里只为了网络异常降级，不引入新依赖
+    from requests import RequestException
+except Exception:  # pragma: no cover - 理论上不会发生
+    class RequestException(Exception):  # type: ignore[no-redef]
+        pass
+
 logger = logging.getLogger(__name__)
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -246,6 +252,10 @@ class QianjiService:
                     ttl=self.cache_ttl,
                     force=True,
                 )
+            except (QianjiError, RequestException) as exc:
+                # 网络抖动 / 上游 5xx 不该让整个页面 500：退回本地缓存，页面照常能看
+                logger.warning("增量同步失败，改用本地缓存：%s", exc)
+                return None
 
     # ---------- 查询 ----------
 

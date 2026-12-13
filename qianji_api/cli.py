@@ -102,6 +102,33 @@ class Api:
         except urllib.error.URLError as e:
             raise ApiError(0, f"连不上 {self.base}：{e.reason}") from e
 
+    def stream_post(self, path: str, body: dict[str, Any]):
+        """SSE 请求：逐条 yield 解析后的事件 dict。"""
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(body, ensure_ascii=False).encode(),
+            headers={**self._headers(), "Accept": "text/event-stream"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if not payload or payload == "[DONE]":
+                        continue
+                    try:
+                        yield json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+        except urllib.error.HTTPError as e:
+            body_text = e.read().decode("utf-8", "replace")
+            raise ApiError(e.code, body_text[:300]) from e
+        except urllib.error.URLError as e:
+            raise ApiError(0, f"连不上 {self.base}：{e.reason}") from e
+
     def _send(self, req: urllib.request.Request) -> Any:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
@@ -607,6 +634,98 @@ def cmd_budget(api: Api, args) -> int:
     return 0
 
 
+def cmd_ai_usage(api: Api, args) -> int:
+    """AI 中转站余额与消耗。"""
+    data = api.get("/api/v1/ai/usage", {"refresh": "true" if args.refresh else None})
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    if not data.get("ok"):
+        print(f"读取失败：{data.get('error') or '未知错误'}")
+        return 1
+    unit = data.get("unit") or ""
+    print(f"余额 {data.get('balance')} {unit}   （{data.get('plan') or '钱包'}）")
+    today = data.get("today") or {}
+    total = data.get("total") or {}
+    print(f"今日 {today.get('requests', 0)} 次 / {today.get('total_tokens', 0)} tokens / "
+          f"约 ${_money(today.get('actual_cost') or today.get('cost'))}")
+    print(f"累计 {total.get('requests', 0)} 次 / {total.get('total_tokens', 0)} tokens / "
+          f"约 ${_money(total.get('actual_cost') or total.get('cost'))}")
+    local = data.get("local") or {}
+    print(f"本地对话 {local.get('calls', 0)} 次 / {local.get('total_tokens', 0)} tokens")
+    models = data.get("models") or []
+    if models:
+        print("\n  模型                     请求       tokens        花费")
+        print("  " + "-" * 52)
+        for m in models[:8]:
+            print(f"  {str(m.get('model'))[:22]:<22} {m.get('requests') or 0:>8} {m.get('tokens') or 0:>12} {m.get('cost') or 0:>12}")
+    daily = data.get("daily") or []
+    if daily and not args.json:
+        print("\n最近 7 天：")
+        for d in daily[-7:]:
+            print(f"  {d.get('date')}  ${_money(d.get('actual_cost') or d.get('cost'))}  {d.get('total_tokens', 0)} tokens")
+    return 0
+
+
+def cmd_ai_knowledge(api: Api, args) -> int:
+    """账单知识库快照：给 CLI / Agent 直接当上下文。"""
+    data = api.get("/api/v1/ai/knowledge", {"refresh": "true" if args.refresh else None})
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    if not data.get("available"):
+        print(data.get("error") or "本地还没有账单缓存，先 sync")
+        return 1
+    rng = data.get("range") or {}
+    print(f"账单 {data.get('bill_count')} 条  {rng.get('first')} → {rng.get('last')}")
+    print(f"累计支出 {_money(data.get('all_time_expense'))}  月均 {_money(data.get('avg_month_expense'))}\n")
+    print("  月份        支出          收入        净额")
+    print("  " + "-" * 44)
+    for m in (data.get("months") or [])[-6:]:
+        print(f"  {m.get('month')}  {_money(m.get('expense')):>12}  {_money(m.get('income')):>11}  {_money(m.get('net')):>11}")
+    print("\n  分类 Top")
+    for c in (data.get("top_categories") or [])[:8]:
+        print(f"  {str(c.get('category'))[:14]:<14} {_money(c.get('expense')):>12}  {c.get('count', 0)} 笔")
+    assets = data.get("assets") or {}
+    print(f"\n资产 {_money(assets.get('total'))}  负债 {_money(assets.get('debt'))}  净资产 {_money(assets.get('net_worth'))}")
+    return 0
+
+
+def cmd_ai_chat(api: Api, args) -> int:
+    """跟账单 AI 对话（SSE 流式）。"""
+    body = {
+        "messages": [{"role": "user", "content": " ".join(args.question)}],
+        "model": args.model,
+        "persist": not args.no_save,
+    }
+    answer = []
+    events = []
+    try:
+        for ev in api.stream_post("/api/v1/ai/chat", body):
+            events.append(ev)
+            t = ev.get("type")
+            if t == "delta" and not args.json:
+                print(ev.get("text") or "", end="", flush=True)
+            elif t == "tool_call" and not args.json:
+                print(f"\n[工具] {ev.get('name')} {json.dumps(ev.get('arguments') or {}, ensure_ascii=False)}", flush=True)
+            elif t == "tool_result" and not args.json:
+                print(f"  → {ev.get('summary')}", flush=True)
+            elif t == "usage" and not args.json:
+                u = ev.get("usage") or {}
+                print(f"\n\n[{ev.get('model')} · {u.get('total_tokens', 0)} tokens · {ev.get('elapsed')}s]")
+            elif t == "done":
+                answer.append(ev.get("text") or "")
+            elif t == "error":
+                print(f"\n出错：{ev.get('message')}", file=sys.stderr)
+                return 1
+    except ApiError as exc:
+        print(f"请求失败：{exc.message}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"answer": "".join(answer[-1:]), "events": events}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_serve(api: Api | None, args) -> int:
     """起服务（本地模式，不经过 HTTP）。"""
     if args.host:
@@ -779,6 +898,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("act")
     r.add_argument("params", nargs="*", help="k=v 形式参数")
 
+    au = sub.add_parser("ai-usage", help="AI 中转站余额与消耗", parents=[common])
+    au.add_argument("--refresh", action="store_true", help="绕过 60 秒缓存")
+
+    ak = sub.add_parser("ai-knowledge", help="账单知识库快照（给 Agent 当上下文）", parents=[common])
+    ak.add_argument("--refresh", action="store_true")
+
+    ac = sub.add_parser("ai-chat", help="跟账单 AI 对话（流式）", parents=[common])
+    ac.add_argument("question", nargs="+", help="要问的问题")
+    ac.add_argument("--model", help="模型 id，默认服务端配置")
+    ac.add_argument("--no-save", action="store_true", dest="no_save", help="不写入会话历史")
+
     sv = sub.add_parser("serve", help="启动本地服务")
     sv.add_argument("--host")
     sv.add_argument("--port", type=int)
@@ -813,6 +943,9 @@ HANDLERS = {
     "add": cmd_add,
     "options": cmd_options,
     "budget": cmd_budget,
+    "ai-usage": cmd_ai_usage,
+    "ai-knowledge": cmd_ai_knowledge,
+    "ai-chat": cmd_ai_chat,
     "add-batch": cmd_add_batch,
     "delete": cmd_delete,
     "restore": cmd_restore,

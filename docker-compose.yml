@@ -1,7 +1,7 @@
 services:
   qianji-api:
     build: .
-    image: qianji-api:4.4.0
+    image: qianji-api:4.5.4
     container_name: qianji-api
     restart: unless-stopped
     ports:
@@ -19,6 +19,11 @@ services:
 
       # 可选：上游地址，一般不用改。
       QIANJI_BASE_URL: ${QIANJI_BASE_URL:-https://api.qianjiapp.com/}
+
+      # AI 助手：OpenAI 兼容网关 + 密钥（不填则 AI 页只展示数据、不回答）
+      QIANJI_AI_BASE_URL: ${QIANJI_AI_BASE_URL:-https://sub.svpai.net/v1}
+      QIANJI_AI_API_KEY: ${QIANJI_AI_API_KEY:-}
+      QIANJI_AI_MODEL: ${QIANJI_AI_MODEL:-deepseek-v4.1-flash}
 
       # 可选：本机客户端库路径（离线导入用），需要把目录挂进容器才有效。
       QIANJI_CLIENT_DB: ${QIANJI_CLIENT_DB:-}

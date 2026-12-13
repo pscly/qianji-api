@@ -94,6 +94,28 @@ CREATE TABLE IF NOT EXISTS budget (
     sort        INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_budget_month ON budget(typeinfo);
+
+CREATE TABLE IF NOT EXISTS ai_message (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL,
+    role            TEXT NOT NULL,
+    content         TEXT,
+    meta            TEXT,
+    created_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_message_conv ON ai_message(conversation_id, id);
+
+CREATE TABLE IF NOT EXISTS ai_ledger (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    model           TEXT,
+    prompt_tokens   INTEGER DEFAULT 0,
+    completion_tokens INTEGER DEFAULT 0,
+    total_tokens    INTEGER DEFAULT 0,
+    elapsed         REAL,
+    conversation_id TEXT,
+    created_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_ledger_time ON ai_ledger(created_at DESC);
 """
 
 
@@ -664,6 +686,115 @@ class Store:
         self.conn.execute("DELETE FROM kv WHERE key IN ('meta_cache', 'meta_cache_at', 'last_backup_at')")
         self.conn.commit()
         return counts
+
+    # ---------- AI 对话与用量 ----------
+
+    def ai_append_message(self, conversation_id: str, role: str, content: str,
+                          meta: dict[str, Any] | None = None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO ai_message (conversation_id, role, content, meta, created_at) VALUES (?,?,?,?,?)",
+            (conversation_id, role, content or "", json.dumps(meta or {}, ensure_ascii=False), time.time()),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def ai_messages(self, conversation_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM ai_message WHERE conversation_id = ? ORDER BY id ASC LIMIT ?",
+            (conversation_id, limit),
+        ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                meta = json.loads(r["meta"]) if r["meta"] else {}
+            except json.JSONDecodeError:
+                meta = {}
+            out.append({
+                "id": r["id"], "role": r["role"], "content": r["content"],
+                "meta": meta, "created_at": r["created_at"],
+            })
+        return out
+
+    def ai_conversations(self, limit: int = 30) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT conversation_id,
+                      MIN(created_at) AS started_at,
+                      MAX(created_at) AS updated_at,
+                      COUNT(*)        AS messages
+                 FROM ai_message
+                GROUP BY conversation_id
+                ORDER BY updated_at DESC
+                LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            first = self.conn.execute(
+                "SELECT content FROM ai_message WHERE conversation_id = ? AND role='user' ORDER BY id ASC LIMIT 1",
+                (r["conversation_id"],),
+            ).fetchone()
+            title = (first["content"] if first else "")[:60]
+            out.append({
+                "conversation_id": r["conversation_id"],
+                "title": title or "新对话",
+                "messages": int(r["messages"]),
+                "started_at": r["started_at"],
+                "updated_at": r["updated_at"],
+            })
+        return out
+
+    def ai_delete_conversation(self, conversation_id: str) -> int:
+        cur = self.conn.execute("DELETE FROM ai_message WHERE conversation_id = ?", (conversation_id,))
+        self.conn.commit()
+        return cur.rowcount or 0
+
+    def ai_log_usage(self, model: str, usage: dict[str, Any], elapsed: float,
+                     conversation_id: str | None) -> None:
+        self.conn.execute(
+            """INSERT INTO ai_ledger
+               (model, prompt_tokens, completion_tokens, total_tokens, elapsed, conversation_id, created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (
+                model,
+                _int(usage.get("prompt_tokens")),
+                _int(usage.get("completion_tokens")),
+                _int(usage.get("total_tokens")),
+                float(elapsed or 0),
+                conversation_id or "",
+                time.time(),
+            ),
+        )
+        self.conn.commit()
+
+    def ai_usage_summary(self) -> dict[str, Any]:
+        row = self.conn.execute(
+            """SELECT COUNT(*) c,
+                      COALESCE(SUM(prompt_tokens),0) p,
+                      COALESCE(SUM(completion_tokens),0) o,
+                      COALESCE(SUM(total_tokens),0) t
+                 FROM ai_ledger"""
+        ).fetchone()
+        today = self.conn.execute(
+            """SELECT COUNT(*) c, COALESCE(SUM(total_tokens),0) t
+                 FROM ai_ledger WHERE created_at >= ?""",
+            (time.time() - 86400,),
+        ).fetchone()
+        by_model = self.conn.execute(
+            """SELECT model, COUNT(*) c, COALESCE(SUM(total_tokens),0) t
+                 FROM ai_ledger GROUP BY model ORDER BY t DESC LIMIT 8"""
+        ).fetchall()
+        return {
+            "calls": int(row["c"]) if row else 0,
+            "prompt_tokens": int(row["p"]) if row else 0,
+            "completion_tokens": int(row["o"]) if row else 0,
+            "total_tokens": int(row["t"]) if row else 0,
+            "last_24h_calls": int(today["c"]) if today else 0,
+            "last_24h_tokens": int(today["t"]) if today else 0,
+            "models": [
+                {"model": r["model"] or "unknown", "calls": int(r["c"]), "tokens": int(r["t"])}
+                for r in by_model
+            ],
+        }
 
     def close(self) -> None:
         """关闭所有线程创建的连接。"""

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,10 +16,11 @@ from typing import Any
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .ai import AiError, AiService
 from .client import QianjiError
 from .images import ImageError
 from .service import QianjiService
@@ -33,6 +35,7 @@ CACHE_TTL = int(os.environ.get("QIANJI_CACHE_TTL", "300"))
 STATIC_DIR = Path(__file__).parent / "static"
 
 _service: QianjiService | None = None
+_ai: AiService | None = None
 
 
 def get_service() -> QianjiService:
@@ -46,6 +49,20 @@ def get_service() -> QianjiService:
             base_url=os.environ.get("QIANJI_BASE_URL") or None,
         )
     return _service
+
+
+def get_ai() -> AiService:
+    """AI 编排层是单例：知识库与用量缓存要跨请求复用。"""
+    global _ai
+    if _ai is None:
+        _ai = AiService(get_service())
+    return _ai
+
+
+def _invalidate_ai() -> None:
+    """账单变了，AI 的知识库快照跟着失效。"""
+    if _ai is not None:
+        _ai.invalidate_knowledge()
 
 
 def require_key(
@@ -93,9 +110,25 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.4.0",
+    version="4.5.4",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def _ai_knowledge_invalidator(request, call_next):
+    """账单被写操作改动后让 AI 知识库快照失效（只清缓存，不阻塞请求）。"""
+    response = await call_next(request)
+    path = request.url.path
+    if (
+        request.method in ("POST", "PUT", "PATCH", "DELETE")
+        and path.startswith("/api/v1")
+        and not path.startswith("/api/v1/ai")
+        and response.status_code < 400
+    ):
+        _invalidate_ai()
+    return response
+
+
 
 Auth = Depends(require_key)
 
@@ -208,6 +241,35 @@ class BatchDeleteBody(BaseModel):
 
     ids: list[str] = Field(..., description="要删除的账单 ID 列表，最多 200 条")
     dry_run: bool | None = Field(None, description="true 只预览")
+
+
+class AiMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: str = Field(..., description="user / assistant")
+    content: str = Field(..., max_length=8000)
+
+
+class AiModelBody(BaseModel):
+    """切换默认模型：记到服务端，下次任何设备打开都沿用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(..., min_length=1, max_length=64, description="模型 id，如 deepseek-v4.1-flash")
+
+
+class AiChatBody(BaseModel):
+    """AI 对话请求体。
+
+    messages 只传「user / assistant」两类，system 由服务端拼（含知识库摘要）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[AiMessage] = Field(..., description="按时间正序的对话历史，最后一条是用户")
+    model: str | None = Field(None, description="模型 id，默认服务端配置")
+    conversation_id: str | None = Field(None, max_length=64, description="会话 id，不传则自动生成")
+    persist: bool = Field(True, description="是否写入本地会话历史")
 
 
 # ---------------- 异常 ----------------
@@ -1116,6 +1178,132 @@ def legacy_categories():
 def legacy_raw(ctrl: str, act: str, body: RawBody | None = None):
     params = (body.params if body else {}) or {}
     return {"ok": True, "result": get_service().call(ctrl, act, params)}
+
+
+# ---------------- v1: AI ----------------
+
+
+@app.get(f"{V1}/ai/config", tags=["AI"], summary="AI 配置：模型列表、默认模型、是否配好密钥", dependencies=[Auth])
+def ai_config():
+    return {"ok": True, **get_ai().config()}
+
+
+@app.post(f"{V1}/ai/model", tags=["AI"], summary="记住用户选择的模型（跨会话生效）", dependencies=[Auth])
+def ai_set_model(body: AiModelBody):
+    try:
+        model = get_ai().set_preferred_model(body.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "model": model, "stored": True}
+
+
+@app.get(f"{V1}/ai/usage", tags=["AI"], summary="中转站用量与余额（含本地 token 账）", dependencies=[Auth])
+def ai_usage(refresh: bool = Query(False)):
+    return {"ok": True, **get_ai().upstream_usage(refresh=refresh)}
+
+
+@app.get(f"{V1}/ai/knowledge", tags=["AI"], summary="账单知识库快照（模型上下文的数据源）", dependencies=[Auth])
+def ai_knowledge(refresh: bool = Query(False)):
+    return {"ok": True, **get_ai().knowledge(refresh=refresh)}
+
+
+@app.get(f"{V1}/ai/conversations", tags=["AI"], summary="历史会话列表", dependencies=[Auth])
+def ai_conversations(limit: int = Query(30, ge=1, le=100)):
+    return {"ok": True, "items": get_service().store.ai_conversations(limit=limit)}
+
+
+@app.get(f"{V1}/ai/conversations/{{conversation_id}}", tags=["AI"], summary="某个会话的全部消息", dependencies=[Auth])
+def ai_conversation(conversation_id: str):
+    items = get_service().store.ai_messages(conversation_id)
+    if not items:
+        raise HTTPException(status_code=404, detail="会话不存在或已删除")
+    return {"ok": True, "conversation_id": conversation_id, "items": items}
+
+
+@app.delete(f"{V1}/ai/conversations/{{conversation_id}}", tags=["AI"], summary="删除一个会话", dependencies=[Auth])
+def ai_conversation_delete(conversation_id: str):
+    removed = get_service().store.ai_delete_conversation(conversation_id)
+    return {"ok": True, "removed": removed}
+
+
+def _sse(event: dict[str, Any]) -> str:
+    kind = event.get("type") or "message"
+    return f"event: {kind}\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+
+
+@app.post(f"{V1}/ai/chat", tags=["AI"], summary="AI 对话（SSE 流式，带工具调用）", dependencies=[Auth])
+def ai_chat(body: AiChatBody):
+    ai = get_ai()
+    store = get_service().store
+    conversation_id = body.conversation_id or f"c{uuid.uuid4().hex[:16]}"
+    messages = [{"role": m.role, "content": m.content} for m in body.messages if m.content.strip()]
+    if not messages:
+        raise HTTPException(status_code=400, detail="messages 不能为空")
+    last_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+
+    if body.persist and last_user:
+        try:
+            store.ai_append_message(conversation_id, "user", last_user)
+        except Exception:  # noqa: BLE001 - 历史写失败不影响这次回答
+            logger.warning("写入 AI 会话失败", exc_info=True)
+
+    def gen():
+        text_parts: list[str] = []
+        try:
+            for event in ai.chat_stream(messages, model=body.model, conversation_id=conversation_id):
+                if event.get("type") == "done":
+                    text_parts.append(event.get("text") or "")
+                yield _sse(event)
+        except AiError as exc:
+            yield _sse({"type": "error", "message": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("AI 对话异常")
+            yield _sse({"type": "error", "message": f"服务内部错误: {exc}"})
+        finally:
+            text = "".join(text_parts).strip()
+            if body.persist and text:
+                try:
+                    store.ai_append_message(
+                        conversation_id,
+                        "assistant",
+                        text,
+                        {"model": body.model or ai.default_model},
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.warning("写入 AI 回答失败", exc_info=True)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+# ---------------- 静态资源 ----------------
+# 页面拆成 index.html + /assets/*（css/js），方便维护；旧的单文件页面保留在 /legacy。
+_ASSETS = (STATIC_DIR / "assets").resolve()
+
+
+@app.get("/assets/{path:path}", include_in_schema=False)
+def static_asset(path: str):
+    target = (_ASSETS / path).resolve()
+    if not str(target).startswith(str(_ASSETS)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="not found")
+    suffix = target.suffix.lower()
+    media = {
+        ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".woff2": "font/woff2",
+        ".json": "application/json; charset=utf-8",
+    }.get(suffix, "application/octet-stream")
+    return FileResponse(target, media_type=media, headers={"Cache-Control": "no-cache"})
 
 
 def main() -> None:

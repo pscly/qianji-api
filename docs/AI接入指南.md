@@ -323,3 +323,59 @@ qianji digest --since 2026-12-01                  # 一页摘要给模型
 - 导出：    GET /api/v1/export?format=jsonl&since=2026-12-01
 ```
 
+
+---
+
+## 12. 用本服务内置的 AI 助手
+
+如果你不想自己接模型，服务里已经有一个带工具调用的 AI 助手（网页 `/#ai`）。
+它对外就是一个 SSE 接口，你也可以拿它当「会查账单的模型网关」：
+
+```http
+POST /api/v1/ai/chat
+Content-Type: application/json
+
+{
+  "messages": [{"role": "user", "content": "这个月外卖花了多少？比上月多吗"}],
+  "model": "glm-5.3",
+  "conversation_id": "可选，不传自动生成"
+}
+```
+
+返回 `text/event-stream`，事件类型：
+
+| 事件 | 含义 |
+|---|---|
+| `start` | 会话开始，带 `model` 与 `conversation_id` |
+| `reasoning` | 模型的思考增量（可折叠展示） |
+| `delta` | 正文增量 |
+| `tool_call` | 模型要调工具，带 `name` 与 `arguments` |
+| `tool_result` | 工具返回，带 `summary` 与 `preview` |
+| `usage` | 本次 token 用量与耗时 |
+| `done` | 完整回答文本 |
+| `error` | 出错信息 |
+
+模型能用的工具（服务端直连本地账单库，不需要你把数据再喂进去）：
+`overview`、`query_bills`、`stats_by_category`、`stats_trend`、`stats_daily`、
+`insights`、`budget`、`balance`、`list_books`、`upstream_usage`、`knowledge`。
+
+另外三个只读接口适合外部 Agent 使用：
+
+```http
+GET /api/v1/ai/knowledge      # 一份聚合好的「账单知识库」快照，直接当上下文
+GET /api/v1/ai/usage          # 中转站余额/每日消耗 + 本地 token 账
+GET /api/v1/ai/conversations  # 历史会话列表
+```
+
+日期参数一律 `YYYY-MM-DD`；写 `YYYY-MM` 会被工具自动补成当月首/末日。
+
+### 命令行更快
+
+```bash
+python -m qianji_api ai-usage                  # 中转站余额 + 今日/累计消耗 + 各模型花费
+python -m qianji_api ai-knowledge --json       # 知识库快照，直接当上下文
+python -m qianji_api ai-chat "上个月外卖花了多少"
+```
+
+`ai-chat` 会把工具调用打到 stderr、正文打到 stdout，方便管道：
+`qianji ai-chat "这个月预算还剩多少" --json | jq -r .answer`。

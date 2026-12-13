@@ -1,2229 +1,618 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>钱迹账单 · 控制台</title>
-<style>
-  /* ============ 设计令牌 ============ */
-  :root{
-    --bg:#f6f7f9;
-    --bg-elev:#ffffff;
-    --panel:#ffffff;
-    --panel-2:#fbfcfd;
-    --text:#171a1f;
-    --text-2:#4b525d;
-    --muted:#818a97;
-    --line:#e6e9ee;
-    --line-2:#eef1f5;
-    --brand:#3b5bdb;
-    --brand-2:#5c7cfa;
-    --brand-soft:#eef2ff;
-    --accent-grad:linear-gradient(135deg,#4c6ef5 0%,#7950f2 100%);
-    --expense:#e03131;
-    --expense-soft:#fff0f0;
-    --income:#0c8599;
-    --income-2:#12b886;
-    --income-soft:#e6fcf5;
-    --transfer:#7048e8;
-    --warn:#e8590c;
-    --warn-soft:#fff4e6;
-    --chip:#f1f3f7;
-    --sel:#e7ecff;
-    --shadow-sm:0 1px 2px rgba(16,24,40,.05);
-    --shadow:0 1px 3px rgba(16,24,40,.06),0 8px 24px -12px rgba(16,24,40,.12);
-    --shadow-lg:0 24px 64px -24px rgba(16,24,40,.28);
-    --r-sm:8px; --r:12px; --r-lg:16px; --r-xl:20px;
-    --sidebar:236px;
-  }
-  html[data-theme="dark"]{
-    --bg:#0e1116;
-    --bg-elev:#151a21;
-    --panel:#151a21;
-    --panel-2:#1a2028;
-    --text:#e8ebef;
-    --text-2:#b3bcc9;
-    --muted:#8792a2;
-    --line:#242c36;
-    --line-2:#1e252e;
-    --brand:#7c93f5;
-    --brand-2:#98aaf8;
-    --brand-soft:#1b2338;
-    --accent-grad:linear-gradient(135deg,#5c7cfa 0%,#9c6ef5 100%);
-    --expense:#ff8787;
-    --expense-soft:#2a1b1e;
-    --income:#38d9a9;
-    --income-2:#63e6be;
-    --income-soft:#12241f;
-    --transfer:#b197fc;
-    --warn:#ffa94d;
-    --warn-soft:#2a2118;
-    --chip:#1d242d;
-    --sel:#1c2740;
-    --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-    --shadow:0 1px 3px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6);
-    --shadow-lg:0 24px 64px -24px rgba(0,0,0,.8);
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;padding:0;height:100%}
-  body{
-    background:var(--bg); color:var(--text);
-    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
-  }
-  a{color:var(--brand); text-decoration:none}
-  a:hover{text-decoration:underline}
-  ::selection{background:var(--brand-soft); color:var(--brand)}
-  /* 滚动条 */
-  ::-webkit-scrollbar{width:10px;height:10px}
-  ::-webkit-scrollbar-track{background:transparent}
-  ::-webkit-scrollbar-thumb{background:var(--line); border-radius:8px; border:2px solid var(--bg)}
-  ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
-
-  /* ============ 布局 ============ */
-  .app{display:grid; grid-template-columns:var(--sidebar) minmax(0,1fr); min-height:100vh}
-
-  aside.side{
-    position:sticky; top:0; height:100vh; display:flex; flex-direction:column;
-    background:var(--bg-elev); border-right:1px solid var(--line); padding:18px 12px 14px;
-  }
-  .brand{display:flex; align-items:center; gap:10px; padding:0 10px; margin-bottom:22px}
-  .brand .mark{
-    width:34px; height:34px; border-radius:10px; background:var(--accent-grad);
-    display:grid; place-items:center; color:#fff; font-weight:700; font-size:15px; letter-spacing:-.5px;
-    box-shadow:0 6px 16px -6px rgba(76,110,245,.6); flex:0 0 auto;
-  }
-  .brand .txt{min-width:0}
-  .brand .t1{font-size:15px; font-weight:650; letter-spacing:.2px; line-height:1.2}
-  .brand .t2{font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-
-  nav.nav{display:flex; flex-direction:column; gap:2px}
-  nav.nav .group{font-size:10.5px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); padding:14px 12px 6px; font-weight:600}
-  .navitem{
-    display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:9px;
-    color:var(--text-2); font-size:13.5px; cursor:pointer; border:none; background:none;
-    text-align:left; width:100%; transition:background .14s, color .14s;
-  }
-  .navitem:hover{background:var(--chip); color:var(--text); text-decoration:none}
-  .navitem.on{background:var(--brand-soft); color:var(--brand); font-weight:600}
-  .navitem .ico{width:17px; text-align:center; font-size:14px; flex:0 0 auto; opacity:.9}
-  .navitem .badge{
-    margin-left:auto; font-size:11px; background:var(--chip); color:var(--muted);
-    padding:1px 7px; border-radius:99px; font-variant-numeric:tabular-nums;
-  }
-  .side .foot{margin-top:auto; padding:10px 12px 0; border-top:1px solid var(--line-2); font-size:11.5px; color:var(--muted); line-height:1.7}
-  .side .foot b{color:var(--text-2); font-weight:600}
-
-  main.main{min-width:0; display:flex; flex-direction:column}
-  header.topbar{
-    position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:10px; flex-wrap:wrap;
-    padding:13px 22px; background:color-mix(in srgb, var(--bg) 86%, transparent);
-    backdrop-filter:blur(12px); border-bottom:1px solid var(--line);
-  }
-  .page-title{font-size:16px; font-weight:650; letter-spacing:.2px}
-  .page-sub{font-size:12px; color:var(--muted)}
-  .grow{flex:1 1 auto}
-  .content{padding:22px; max-width:1320px; width:100%}
-
-  /* ============ 控件 ============ */
-  .btn{
-    appearance:none; border:1px solid var(--line); background:var(--panel); color:var(--text-2);
-    padding:7px 13px; border-radius:var(--r-sm); cursor:pointer; font-size:13px; font-weight:500;
-    transition:.15s; white-space:nowrap; display:inline-flex; align-items:center; gap:6px;
-  }
-  .btn:hover{border-color:var(--brand); color:var(--brand); background:var(--brand-soft)}
-  .btn.primary{background:var(--accent-grad); border-color:transparent; color:#fff; box-shadow:0 6px 18px -8px rgba(76,110,245,.7)}
-  .btn.primary:hover{filter:brightness(1.06); color:#fff}
-  .btn.danger{border-color:var(--expense); color:var(--expense); background:transparent}
-  .btn.danger:hover{background:var(--expense); color:#fff}
-  .btn:disabled{opacity:.45; cursor:not-allowed; filter:none}
-  .btn.ghost{background:transparent}
-  .btn.sm{padding:4px 10px; font-size:12.5px}
-  .btn.icon{padding:7px 9px}
-
-  input,select{
-    background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:var(--r-sm);
-    padding:7px 10px; font-size:13px; min-width:0; transition:border-color .15s, box-shadow .15s;
-  }
-  input:focus,select:focus{outline:none; border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft)}
-  input::placeholder{color:var(--muted)}
-
-  /* ============ 卡片 / 面板 ============ */
-  .panel{
-    background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
-    padding:16px; margin-bottom:16px; box-shadow:var(--shadow-sm);
-  }
-  .panel-head{display:flex; align-items:center; gap:9px; margin-bottom:14px}
-  .panel-title{font-size:13.5px; font-weight:650; letter-spacing:.1px}
-  .panel-hint{font-size:12px; color:var(--muted); font-weight:400}
-
-  /* 统计卡 */
-  .cards{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; margin-bottom:16px}
-  .stat{
-    position:relative; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
-    padding:15px 16px; box-shadow:var(--shadow-sm); overflow:hidden; transition:transform .16s, box-shadow .16s;
-  }
-  .stat:hover{transform:translateY(-1px); box-shadow:var(--shadow)}
-  .stat::after{content:""; position:absolute; inset:0 0 auto auto; width:88px; height:88px; border-radius:50%;
-    background:radial-gradient(circle at 70% 30%, var(--brand-soft), transparent 70%); pointer-events:none}
-  .stat .k{color:var(--muted); font-size:12px; margin-bottom:7px; display:flex; align-items:center; gap:6px}
-  .stat .v{font-size:23px; font-weight:680; font-variant-numeric:tabular-nums; letter-spacing:-.4px; line-height:1.15}
-  .stat .v.exp{color:var(--expense)} .stat .v.inc{color:var(--income)} .stat .v.warn{color:var(--warn)}
-  .stat .sub{margin-top:5px; font-size:11.5px; color:var(--muted)}
-
-  /* 快捷筛选 */
-  .quick{display:flex; gap:7px; flex-wrap:wrap; margin-bottom:13px}
-  .chip{
-    border:1px solid var(--line); background:var(--panel); color:var(--text-2); border-radius:99px;
-    padding:5px 13px; font-size:12.5px; cursor:pointer; white-space:nowrap; transition:.14s; font-weight:500;
-  }
-  .chip:hover{border-color:var(--brand-2); color:var(--brand)}
-  .chip.on{background:var(--accent-grad); border-color:transparent; color:#fff; box-shadow:0 4px 14px -6px rgba(76,110,245,.8)}
-
-  /* 筛选网格 */
-  .filters{display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:11px 13px; align-items:end}
-  .field{display:flex; flex-direction:column; gap:5px; min-width:0}
-  .field label{font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500}
-  .filters input,.filters select,.filters .btn{width:100%}
-  .export-row{display:flex; gap:6px; align-items:stretch}
-  .export-row select{flex:1 1 auto; min-width:0}
-  .export-row .btn{flex:0 0 42px; width:42px; padding:7px 0; justify-content:center; font-size:15px}
-
-  /* 小结条 */
-  .summary{
-    display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12.5px; margin-bottom:13px;
-  }
-  .sm-pill{
-    display:inline-flex; align-items:baseline; gap:6px; background:var(--panel-2); border:1px solid var(--line);
-    border-radius:99px; padding:6px 13px; color:var(--muted);
-  }
-  .sm-pill b{font-size:14px; font-variant-numeric:tabular-nums; color:var(--text); font-weight:680}
-  .sm-pill b.exp{color:var(--expense)} .sm-pill b.inc{color:var(--income)}
-
-  /* 图表 */
-  .trend{display:flex; align-items:flex-end; gap:14px; height:126px; padding:12px 6px 0}
-  .trend .col{flex:1; display:flex; flex-direction:column; align-items:center; gap:6px; min-width:0}
-  .trend .pair{display:flex; gap:4px; align-items:flex-end; justify-content:center; width:100%; height:80px}
-  .trend .bar{width:100%; max-width:34px; background:linear-gradient(180deg,var(--expense),color-mix(in srgb,var(--expense) 62%,transparent));
-    border-radius:6px 6px 2px 2px; min-height:3px; transition:height .35s ease}
-  .trend .bar.inc{background:linear-gradient(180deg,var(--income-2),color-mix(in srgb,var(--income-2) 55%,transparent))}
-  .trend .lbl{font-size:11px; color:var(--muted); white-space:nowrap}
-  .trend .amt{font-size:10.5px; color:var(--muted); font-variant-numeric:tabular-nums; height:14px}
-
-  .bars{display:flex; flex-direction:column; gap:10px}
-  .bar-row{display:grid; grid-template-columns:126px minmax(0,1fr) 100px; gap:12px; align-items:center; font-size:12.5px}
-  .bar-row .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-2)}
-  .bar-row .track{background:var(--chip); border-radius:99px; height:10px; overflow:hidden}
-  .bar-row .fill{
-    height:100%; border-radius:99px; min-width:4px;
-    background:linear-gradient(90deg,color-mix(in srgb,var(--expense) 70%,transparent),var(--expense));
-  }
-  .bar-row .fill.inc{background:linear-gradient(90deg,color-mix(in srgb,var(--income-2) 55%,transparent),var(--income-2))}
-  .bar-row .amt{text-align:right; color:var(--text-2); font-variant-numeric:tabular-nums; font-weight:600}
-
-  .wbar{display:flex; align-items:flex-end; gap:10px; height:118px}
-  .wbar .col{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:5px}
-  .wbar .bar{width:100%; max-width:40px; border-radius:6px 6px 2px 2px; min-height:2px;
-    background:linear-gradient(180deg,var(--brand-2),color-mix(in srgb,var(--brand) 45%,transparent))}
-  .wbar .lbl{font-size:11px; color:var(--muted)}
-
-  /* 表格 */
-  .tablewrap{overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:var(--r); border:1px solid var(--line)}
-  table{width:100%; border-collapse:separate; border-spacing:0; min-width:920px}
-  th,td{padding:10px 12px; text-align:left; font-size:13px; white-space:nowrap}
-  th{
-    color:var(--muted); font-weight:600; font-size:11.5px; text-transform:uppercase; letter-spacing:.4px;
-    position:sticky; top:0; background:var(--panel-2); z-index:2; cursor:pointer; user-select:none;
-    border-bottom:1px solid var(--line); transition:color .14s;
-  }
-  th:hover{color:var(--brand)}
-  th.nosort{cursor:default}
-  th.sorted{color:var(--brand)}
-  td{border-bottom:1px solid var(--line-2)}
-  tbody tr:last-child td{border-bottom:none}
-  tbody tr{transition:background .12s}
-  tbody tr:hover{background:var(--panel-2)}
-  tbody tr.picked{background:var(--sel)}
-  td.num{text-align:right; font-variant-numeric:tabular-nums; font-weight:650}
-  td.num.exp{color:var(--expense)} td.num.inc{color:var(--income)} td.num.tf{color:var(--transfer)} td.num.ot{color:var(--muted)}
-  td.remark{max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-2)}
-  .tagpill{
-    display:inline-block; background:var(--brand-soft); color:var(--brand); border-radius:6px;
-    padding:1.5px 7px; font-size:11px; margin-right:5px; font-weight:500;
-  }
-  .linkbtn{background:none; border:none; color:var(--brand); cursor:pointer; font-size:12.5px; padding:2px 5px; border-radius:5px; font-weight:500}
-  .linkbtn:hover{background:var(--brand-soft); text-decoration:none}
-  input[type=checkbox]{width:15px; height:15px; accent-color:var(--brand); cursor:pointer; vertical-align:-2px}
-
-  /* 分页 */
-  .pager{display:flex; align-items:center; gap:9px; justify-content:flex-end; margin-top:13px; flex-wrap:wrap}
-  .pager .info{color:var(--muted); font-size:12.5px; font-variant-numeric:tabular-nums}
-
-  /* 批量条 */
-  .batchbar{
-    position:fixed; left:50%; bottom:20px; transform:translateX(-50%) translateY(140%); z-index:60;
-    background:var(--bg-elev); border:1px solid var(--brand-2); border-radius:14px; padding:10px 14px;
-    display:flex; gap:9px; align-items:center; flex-wrap:wrap; box-shadow:var(--shadow-lg);
-    max-width:min(96vw,940px); transition:transform .24s cubic-bezier(.2,.9,.3,1.1), opacity .2s, visibility .2s;
-    pointer-events:none; opacity:0; visibility:hidden;
-  }
-  .batchbar.show{transform:translateX(-50%) translateY(0); pointer-events:auto; opacity:1; visibility:visible}
-  .batchbar .cnt{font-size:13px; font-weight:650}
-  .batchbar .cnt b{color:var(--brand); font-variant-numeric:tabular-nums}
-
-  .empty{padding:46px 12px; text-align:center; color:var(--muted); font-size:13px}
-  .empty .big{font-size:26px; margin-bottom:8px; opacity:.5}
-  .skeleton{padding:20px; color:var(--muted); font-size:13px; display:flex; align-items:center; gap:9px}
-  .skeleton::before{
-    content:""; width:14px; height:14px; border-radius:50%; flex:0 0 auto;
-    border:2px solid var(--line); border-top-color:var(--brand); animation:spin .8s linear infinite;
-  }
-  @keyframes spin{to{transform:rotate(360deg)}}
-
-  /* 异常支出 */
-  .anomaly{border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line)); background:var(--warn-soft);
-    border-radius:var(--r); padding:4px 14px}
-  .anomaly .row{display:flex; justify-content:space-between; gap:14px; padding:9px 0; border-bottom:1px dashed color-mix(in srgb,var(--warn) 28%,transparent); font-size:13px}
-  .anomaly .row:last-child{border-bottom:none}
-
-  /* 抽屉 */
-  #drawer-root{position:fixed; inset:0; display:none; z-index:80}
-  #drawer-root.show{display:block}
-  #drawer-mask{position:absolute; inset:0; background:rgba(9,12,18,.5); backdrop-filter:blur(2px); animation:fade .18s}
-  @keyframes fade{from{opacity:0}to{opacity:1}}
-  .drawer{
-    position:absolute; top:0; right:0; height:100%; width:min(600px,100%);
-    background:var(--bg-elev); border-left:1px solid var(--line); padding:20px 22px; overflow:auto;
-    box-shadow:var(--shadow-lg); animation:slidein .22s cubic-bezier(.2,.9,.3,1);
-  }
-  @keyframes slidein{from{transform:translateX(28px); opacity:.6}to{transform:none; opacity:1}}
-  .drawer h3{margin:0 0 16px; font-size:16px; display:flex; align-items:center; gap:10px; font-weight:650}
-  .drawer .close{margin-left:auto; background:none; border:none; color:var(--muted); font-size:22px; cursor:pointer; line-height:1; padding:2px 6px; border-radius:6px}
-  .drawer .close:hover{background:var(--chip); color:var(--text)}
-  .kv-table{width:100%; border-collapse:collapse; font-size:12.5px}
-  .kv-table td{padding:7px 8px; border-bottom:1px solid var(--line-2); white-space:normal; word-break:break-all; vertical-align:top}
-  .kv-table td:first-child{color:var(--muted); width:104px; white-space:nowrap; font-weight:500}
-  .imgs{display:flex; gap:10px; flex-wrap:wrap; margin-top:9px}
-  .imgs a{position:relative; display:block; line-height:0; border-radius:10px; overflow:hidden;
-    border:1px solid var(--line); background:var(--chip); width:160px; height:160px; cursor:zoom-in}
-  .imgs a:hover{border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft)}
-  .imgs a .zh{position:absolute; right:4px; bottom:4px; background:rgba(20,24,32,.62); color:#fff;
-    font-size:11px; line-height:1; padding:3px 5px; border-radius:5px; letter-spacing:.5px}
-  .imgs a:hover .zh{background:var(--brand)}
-  .imgs img{width:100%; height:100%; object-fit:contain; display:block}
-  .imgs a.broken::after{content:"加载失败"; position:absolute; inset:0; display:grid; place-items:center; font-size:11px; color:var(--muted)}
-  .imgbadge{display:inline-block; margin-right:6px; font-size:10.5px; color:var(--brand);
-    background:var(--brand-soft); border-radius:5px; padding:0 5px; vertical-align:1px; font-variant-numeric:tabular-nums}
-
-  /* 预算进度条 */
-  .budget-bar{height:6px; border-radius:99px; background:var(--chip); overflow:hidden; margin-bottom:4px; min-width:70px}
-  .budget-bar span{display:block; height:100%; border-radius:99px; transition:width .25s}
-
-  /* 当前账本标记 */
-  .bookchip{display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:99px;
-    background:var(--brand-soft); color:var(--brand); font-size:12.5px; font-weight:500;
-    border:1px solid color-mix(in srgb, var(--brand) 28%, transparent); max-width:220px}
-  .bookchip .ico{font-size:11px; opacity:.8}
-  .bookchip .name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .bookchip .clear{background:none; border:none; color:inherit; cursor:pointer; opacity:.6;
-    font-size:14px; line-height:1; padding:0 0 0 2px}
-  .bookchip .clear:hover{opacity:1}
-
-  /* 离线浏览提示条 */
-  .offlinebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap;
-    margin-bottom:14px; padding:10px 14px; border-radius:var(--r);
-    background:color-mix(in srgb, var(--warn, #b45309) 12%, transparent);
-    border:1px solid color-mix(in srgb, var(--warn, #b45309) 34%, transparent);
-    font-size:12.5px; color:var(--text-2)}
-  .offlinebar b{color:var(--warn, #b45309)}
-  .offlinebar .btn{margin-left:auto; padding:5px 12px; font-size:12px}
-
-  /* 大图预览 */
-  #lightbox{position:fixed; inset:0; z-index:120; display:none; align-items:center; justify-content:center;
-    background:rgba(8,10,14,.9); padding:24px 24px 60px; cursor:zoom-out}
-  #lightbox.show{display:flex; animation:fade .16s}
-  #lightbox img{max-width:100%; max-height:100%; object-fit:contain; border-radius:8px; box-shadow:0 24px 80px rgba(0,0,0,.6)}
-  #lightbox .cap{position:absolute; left:50%; bottom:16px; transform:translateX(-50%); color:#c9d1dc;
-    font-size:12px; background:rgba(0,0,0,.45); padding:6px 14px; border-radius:99px; white-space:nowrap}
-  #lightbox .x{position:absolute; top:18px; right:22px; background:none; border:none; color:#fff;
-    font-size:28px; line-height:1; cursor:pointer; opacity:.75}
-  #lightbox .x:hover{opacity:1}
-  .section-label{font-size:11px; color:var(--muted); margin:20px 0 8px; text-transform:uppercase; letter-spacing:.7px; font-weight:650}
-
-  /* 弹窗 */
-  #modal-root{position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:16px; z-index:90}
-  #modal-root.show{display:flex}
-  .mask{position:absolute; inset:0; background:rgba(9,12,18,.52); backdrop-filter:blur(2px); animation:fade .16s}
-  .dialog{
-    position:relative; background:var(--bg-elev); border:1px solid var(--line); border-radius:var(--r-xl);
-    width:min(580px,100%); max-height:88vh; overflow:auto; padding:22px; box-shadow:var(--shadow-lg);
-    animation:pop .2s cubic-bezier(.2,.9,.3,1.08);
-  }
-  @keyframes pop{from{transform:scale(.97) translateY(6px); opacity:0}to{transform:none; opacity:1}}
-  .dialog h3{margin:0 0 16px; font-size:16.5px; font-weight:650}
-  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
-  .grid2 .full{grid-column:1/-1}
-  .dialog .actions{display:flex; gap:10px; justify-content:flex-end; margin-top:20px}
-  .hint{color:var(--muted); font-size:12px; margin-top:10px; white-space:pre-wrap; line-height:1.65}
-  .warn{color:var(--expense); font-size:12.5px; margin-top:8px}
-  .diffbox{background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r); padding:11px 13px; margin-top:10px; font-size:12.5px; line-height:1.8}
-  .diffbox .k{color:var(--muted)}
-  .diffbox .o{color:var(--expense); text-decoration:line-through}
-  .diffbox .n{color:var(--income); font-weight:600}
-
-  /* toast */
-  #toast{position:fixed; left:50%; bottom:86px; transform:translateX(-50%); z-index:99; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none}
-  .toast{
-    background:var(--text); color:var(--bg); padding:10px 18px; border-radius:99px; font-size:13px;
-    opacity:0; transform:translateY(8px); transition:.22s; box-shadow:var(--shadow-lg); max-width:min(90vw,640px);
-  }
-  html[data-theme="dark"] .toast{background:#e8ebef; color:#0e1116}
-  .toast.show{opacity:1; transform:none}
-  .toast.err{background:var(--expense); color:#fff}
-  .toast.ok{background:var(--income-2); color:#05221b}
-
-  /* 顶部进度条 */
-  #progress{position:fixed; top:0; left:0; height:2px; width:0; background:var(--accent-grad); z-index:200; transition:width .2s, opacity .3s; opacity:0}
-  #progress.on{opacity:1}
-
-  /* ============ 登录 / 首次设置 ============ */
-  #authGate{
-    position:fixed; inset:0; z-index:150; display:none; align-items:center; justify-content:center;
-    padding:20px; background:var(--bg);
-  }
-  #authGate.show{display:flex}
-  #authGate::before{
-    content:""; position:absolute; inset:0; pointer-events:none;
-    background:
-      radial-gradient(680px 380px at 18% 6%, color-mix(in srgb,var(--brand) 16%,transparent), transparent 68%),
-      radial-gradient(560px 340px at 84% 92%, color-mix(in srgb,var(--transfer) 15%,transparent), transparent 66%);
-  }
-  .authcard{
-    position:relative; width:min(430px,100%); background:var(--bg-elev); border:1px solid var(--line);
-    border-radius:var(--r-xl); padding:30px 30px 26px; box-shadow:var(--shadow-lg);
-    animation:pop .26s cubic-bezier(.2,.9,.3,1.06);
-  }
-  .authcard .mark{
-    width:46px; height:46px; border-radius:13px; background:var(--accent-grad);
-    display:grid; place-items:center; color:#fff; font-weight:700; font-size:20px;
-    box-shadow:0 10px 24px -8px rgba(76,110,245,.75); margin-bottom:16px;
-  }
-  .authcard h2{margin:0 0 6px; font-size:21px; font-weight:700; letter-spacing:-.4px}
-  .authcard .sub{color:var(--muted); font-size:13px; margin:0 0 22px; line-height:1.6}
-  .authcard .field{margin-bottom:13px}
-  .authcard .field label{font-size:12px; font-weight:600; color:var(--text-2)}
-  .authcard input{width:100%; padding:10px 12px; font-size:14px}
-  .authcard .btn.primary{width:100%; justify-content:center; padding:11px; font-size:14px; margin-top:6px}
-  .authcard .err{
-    display:none; background:var(--expense-soft); color:var(--expense); border:1px solid color-mix(in srgb,var(--expense) 35%,transparent);
-    border-radius:9px; padding:9px 12px; font-size:12.5px; margin-bottom:13px; line-height:1.55;
-  }
-  .authcard .err.show{display:block}
-  .authcard .note{font-size:11.5px; color:var(--muted); margin-top:16px; line-height:1.65; border-top:1px solid var(--line-2); padding-top:14px}
-  .authcard .note code{font-size:11px}
-  .authcard .toggle{font-size:12.5px; color:var(--brand); cursor:pointer; background:none; border:none; padding:0; margin-top:10px}
-  .authcard .toggle:hover{text-decoration:underline}
-
-  /* 侧栏账号区 */
-  .acct{
-    display:flex; align-items:center; gap:9px; padding:9px 10px; border-radius:10px; margin:0 0 8px;
-    border:1px solid var(--line); background:var(--panel-2); cursor:pointer; transition:.14s;
-  }
-  .acct:hover{border-color:var(--brand-2)}
-  .acct .av{
-    width:26px; height:26px; border-radius:8px; background:var(--brand-soft); color:var(--brand);
-    display:grid; place-items:center; font-size:12px; font-weight:700; flex:0 0 auto;
-  }
-  .acct .who{min-width:0; flex:1}
-  .acct .who .n{font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  .acct .who .s{font-size:10.5px; color:var(--muted)}
-  .acct .out{background:none; border:none; color:var(--muted); font-size:15px; cursor:pointer; padding:2px 4px; border-radius:5px}
-  .acct .out:hover{background:var(--expense-soft); color:var(--expense)}
-
-  /* ============ 响应式 ============ */
-  @media (max-width:1180px){ .filters{grid-template-columns:repeat(4,minmax(0,1fr))} .cards{grid-template-columns:repeat(3,minmax(0,1fr))} }
-  @media (max-width:980px){
-    .app{grid-template-columns:1fr}
-    aside.side{
-      position:sticky; top:0; height:auto; flex-direction:row; align-items:center; gap:4px;
-      padding:10px 12px; border-right:none; border-bottom:1px solid var(--line); overflow-x:auto;
-      overflow-y:hidden; flex-wrap:nowrap; z-index:40; scrollbar-width:none;
-    }
-    aside.side::-webkit-scrollbar{display:none}
-    .brand{margin:0 6px 0 0; padding:0; flex:0 0 auto}
-    .brand .txt{display:none}
-    .brand .mark{width:30px; height:30px; font-size:14px}
-    nav.nav{flex-direction:row; flex-wrap:nowrap; gap:2px; flex:0 0 auto}
-    nav.nav .group{display:none}
-    .side .foot{display:none}
-    .navitem{padding:7px 11px; font-size:13px; white-space:nowrap; flex:0 0 auto}
-    .navitem .badge{display:none}
-    .content{padding:16px}
-    header.topbar{padding:11px 16px}
-  }
-  @media (max-width:720px){
-    .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .grid2{grid-template-columns:1fr}
-    .bar-row{grid-template-columns:92px minmax(0,1fr) 84px; gap:9px}
-    .filters{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .tablewrap{border:none}
-    table{min-width:0}
-    thead{display:none}
-    tbody tr{display:block; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); margin-bottom:10px; padding:6px 4px}
-    tbody tr:hover{background:var(--panel)}
-    tbody tr.picked{background:var(--sel)}
-    tbody td{display:flex; justify-content:space-between; gap:14px; border:none; padding:6px 11px; white-space:normal; text-align:right; font-size:13px}
-    tbody td::before{content:attr(data-label); color:var(--muted); font-size:12px; text-align:left; flex:0 0 auto; font-weight:500}
-    tbody td.remark{max-width:none}
-    td.chk{justify-content:flex-start; padding-top:9px}
-    td.chk::before{content:""}
-    .trend{height:92px; gap:6px}
-    /* 窄屏列宽不够，金额标签会和相邻列/说明文字叠在一起，直接隐藏（表格里能看到金额） */
-    .trend .amt{display:none}
-    .trend .lbl{font-size:10px}
-    .trend .pair{height:64px}
-    .wbar{height:96px; gap:6px}
-    .stat .v{font-size:20px}
-    #drawer-root .drawer{width:100%; padding:16px}
-    .batchbar{left:8px; right:8px; transform:translateY(150%); max-width:none; justify-content:center}
-    .batchbar.show{transform:none}
-  }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>钱迹账单台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236ee7b7'/%3E%3Cstop offset='1' stop-color='%2360a5fa'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2307080b'/%3E%3Cpath d='M16 40c4.5-12 10.5-18 15-10s6.5 9.5 16-6' stroke='url(%23g)' stroke-width='4.5' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='47' cy='42' r='3.5' fill='%236ee7b7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/app.css">
+<script>
+  /* 首屏前定主题，避免闪白 */
+  (function () {
+    try {
+      var t = localStorage.getItem('qj-theme') || 'dark';
+      var dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    } catch (e) {}
+  })();
+</script>
 </head>
 <body>
-<div id="progress"></div>
-<div class="app">
-  <aside class="side">
-    <div class="brand">
-      <div class="mark">钱</div>
-      <div class="txt">
-        <div class="t1">钱迹账单</div>
-        <div class="t2" id="syncInfo">正在加载…</div>
-      </div>
-    </div>
+<div class="bg-orbs" aria-hidden="true"></div>
+
+<div class="shell" id="shell">
+  <!-- ============ 侧栏（192px 窄栏） ============ -->
+  <aside class="sidebar" id="sidebar" aria-label="主导航">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M4 15.5c2.1-5.6 4.7-8.4 6.7-4.7 2 3.7 3 4.3 6.8-1.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="19" cy="17.8" r="1.7" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-text"><b>钱迹</b><i>账单台</i></span>
+    </a>
+
     <nav class="nav">
-      <div class="group">数据</div>
-      <button class="navitem on" data-page="bills"><span class="ico">▤</span>账单</button>
-      <button class="navitem" data-page="analysis"><span class="ico">◭</span>分析</button>
-      <button class="navitem" data-page="budget"><span class="ico">◎</span>预算</button>
-      <button class="navitem" data-page="history"><span class="ico">⟲</span>操作历史<span class="badge" id="navAuditCount"></span></button>
-      <div class="group">开发</div>
-      <a class="navitem" href="/api"><span class="ico">⌘</span>API 文档</a>
-      <a class="navitem" href="/docs"><span class="ico">⚙</span>Swagger</a>
-      <a class="navitem" href="/openapi.json"><span class="ico">◧</span>openapi.json</a>
+      <div class="nav-group">工作台</div>
+      <button class="nav-item" data-view="overview" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="8.5" rx="2"/><rect x="13.5" y="3.5" width="7" height="5.5" rx="2"/><rect x="13.5" y="12" width="7" height="8.5" rx="2"/><rect x="3.5" y="15" width="7" height="5.5" rx="2"/></svg>
+        <span>概览</span>
+      </button>
+      <button class="nav-item" data-view="bills" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 3.5h13a1 1 0 0 1 1 1v16l-2.5-1.7-2.5 1.7-2.5-1.7-2.5 1.7-2.5-1.7-2.5 1.7v-16a1 1 0 0 1 1-1Z"/><path d="M8.5 8.5h7M8.5 12.5h5"/></svg>
+        <span>账单</span><em class="nav-count" id="navBillCount"></em>
+      </button>
+      <button class="nav-item" data-view="analysis" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19.5V10.5M12 19.5V5.5M19 19.5V13.5"/><path d="M3.5 19.5h17"/></svg>
+        <span>分析</span>
+      </button>
+      <button class="nav-item" data-view="budget" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10h3.7a1.8 1.8 0 0 1 0 3.6H9.5"/></svg>
+        <span>预算</span>
+      </button>
+      <button class="nav-item" data-view="history" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="M12 8.5v4l2.8 1.6"/></svg>
+        <span>操作历史</span>
+      </button>
+
+      <div class="nav-group">智能</div>
+      <button class="nav-item nav-ai" data-view="ai" type="button">
+        <span class="ai-glow" aria-hidden="true"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.8L18.5 10l-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5Z"/><path d="M18.2 15.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/></svg>
+        <span>AI 助手</span>
+        <em class="nav-dot" id="aiNavDot" hidden></em>
+      </button>
+
+      <div class="nav-group">开发</div>
+      <a class="nav-item subtle" href="/api" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 8.5 4.5 12l4 3.5M15.5 8.5l4 3.5-4 3.5M13.5 5.5l-3 13"/></svg>
+        <span>API 文档</span>
+      </a>
+      <a class="nav-item subtle" href="/docs" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M3.5 12h17"/></svg>
+        <span>Swagger</span>
+      </a>
+      <a class="nav-item subtle" href="/ai" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9.5L5 20v-3.5H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"/></svg>
+        <span>AI 接入说明</span>
+      </a>
     </nav>
-    <div class="foot">
-      <div class="acct" id="acctBox" style="display:none">
-        <div class="av" id="acctAv">·</div>
-        <div class="who">
-          <div class="n" id="acctName">未登录</div>
-          <div class="s" id="acctSub">点击登录</div>
-        </div>
-        <button class="out" id="btnLogout" title="登出">⏻</button>
+
+    <div class="sidebar-foot">
+      <button class="account" id="accountBtn" type="button" title="账户与连接状态">
+        <span class="avatar" id="accountAvatar">·</span>
+        <span class="account-text">
+          <b id="accountName">未登录</b>
+          <i id="accountSub">点击登录</i>
+        </span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 15 12l-5.5 5.5"/></svg>
+      </button>
+      <div class="foot-meta">
+        <span>缓存 <b id="footCached">—</b></span>
+        <span class="dot" aria-hidden="true">·</span>
+        <span>同步 <b id="footSync">—</b></span>
       </div>
-      <div>缓存 <b id="footCached">—</b> 条</div>
-      <div>最近同步 <b id="footSync">—</b></div>
     </div>
   </aside>
 
+  <!-- ============ 主区 ============ -->
   <main class="main">
     <header class="topbar">
-      <div>
-        <div class="page-title" id="pageTitle">账单</div>
-        <div class="page-sub" id="pageSub">按条件筛选、查看与修改</div>
+      <button class="icon-btn mobile-only" id="btnSidebar" type="button" title="打开菜单" aria-label="打开菜单">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M4.5 12h15M4.5 17h15"/></svg>
+      </button>
+      <div class="titles">
+        <h1 id="viewTitle">概览</h1>
+        <p id="viewSub">本月收支与资产的全景</p>
       </div>
-      <div class="grow"></div>
-      <span class="bookchip" id="bookChip" style="display:none" title="当前账本（在筛选区可切换）">
-        <span class="ico">▤</span><span class="name"></span>
-        <button class="clear" id="bookChipClear" title="切回全部账本">×</button>
-      </span>
-      <button class="btn primary" id="btnAdd">＋ 记一笔</button>
-      <button class="btn" id="btnSync">同步最新</button>
-      <button class="btn" id="btnRefresh">刷新</button>
-      <button class="btn icon" id="btnTheme" title="单击切换 深/浅，双击跟随系统">◐</button>
+      <div class="topbar-actions" id="topbarActions">
+        <span class="book-chip" id="bookChip" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h13v16l-3-2-2 2-2-2-2 2-2-2-2 2V4Z"/></svg>
+          <span id="bookChipName"></span>
+          <button class="chip-x" id="bookChipClear" type="button" title="切回全部账本" aria-label="切回全部账本">×</button>
+        </span>
+        <button class="btn" id="btnSync" type="button" title="从钱迹拉取最新账单">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.2 5.6"/><path d="M20 5.5v6h-6"/></svg>
+          <span class="label">同步</span>
+        </button>
+        <button class="btn primary" id="btnAdd" type="button" title="新增账单（快捷键 N）">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
+          <span class="label">记一笔</span>
+        </button>
+        <button class="icon-btn theme-btn" id="btnTheme" type="button" title="切换深浅色（双击跟随系统）" aria-label="切换深浅色">
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3.5a8.5 8.5 0 1 0 7.5 12.5 6.8 6.8 0 0 1-7.5-12.5Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18"/></svg>
+        </button>
+        <button class="icon-btn" id="btnMore" type="button" title="更多操作" aria-label="更多操作">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
     </header>
 
-    <div class="content">
-      <!-- ============ 账单 ============ -->
-      <section class="page" id="page-bills">
-        <section class="cards">
-          <div class="stat"><div class="k">本月支出</div><div class="v exp" id="cardExpense">—</div><div class="sub" id="cardExpenseSub"></div></div>
-          <div class="stat"><div class="k">本月收入</div><div class="v inc" id="cardIncome">—</div><div class="sub" id="cardIncomeSub"></div></div>
-          <div class="stat"><div class="k">本月结余</div><div class="v" id="cardNet">—</div><div class="sub">收入 − 支出</div></div>
-          <div class="stat"><div class="k">资产总额</div><div class="v" id="cardAssets">—</div><div class="sub" id="cardAssetsSub">全部账户余额合计</div></div>
-          <div class="stat"><div class="k">缓存账单</div><div class="v" id="cardCount">—</div><div class="sub">本地已同步条数</div></div>
-        </section>
+    <div class="content" id="content">
+      <!-- ============ 概览 ============ -->
+      <section class="view" id="view-overview" data-view="overview">
+        <div class="grid hero-grid">
+          <article class="card hero" id="heroCard">
+            <header class="hero-head">
+              <span class="eyebrow">净资产</span>
+              <span class="hero-badge" id="heroDelta">—</span>
+            </header>
+            <div class="hero-value" id="ovNetWorth" data-private>—</div>
+            <div class="hero-sub" id="ovNetWorthSub">资产 − 负债</div>
+            <div class="hero-axis">
+              <span><i class="swatch asset"></i>资产 <b id="ovAssets" data-private>—</b></span>
+              <span><i class="swatch debt"></i>负债 <b id="ovDebt" data-private>—</b></span>
+            </div>
+            <div class="hero-spark" id="ovSpark"><div class="skeleton sk-spark"></div></div>
+            <div class="hero-foot">
+              <span id="ovRange">正在同步账单缓存…</span>
+              <button class="link-btn" id="btnPrivacy" type="button" title="隐藏/显示金额">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>
+                <span>隐藏金额</span>
+              </button>
+            </div>
+          </article>
 
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-title">近 6 个月收支</span>
-            <span class="panel-hint">左柱=支出，右柱=收入</span>
-          </div>
-          <div class="trend" id="trend"><div class="skeleton">加载中…</div></div>
-        </section>
-
-        <section class="panel">
-          <div class="quick" id="quick">
-            <button class="chip on" data-range="month">本月</button>
-            <button class="chip" data-range="lastMonth">上月</button>
-            <button class="chip" data-range="week">本周</button>
-            <button class="chip" data-range="today">今天</button>
-            <button class="chip" data-range="year">本年</button>
-            <button class="chip" data-range="all">全部</button>
-          </div>
-          <div class="filters">
-            <div class="field"><label for="fSince">开始日期</label><input type="date" id="fSince"></div>
-            <div class="field"><label for="fUntil">结束日期</label><input type="date" id="fUntil"></div>
-            <div class="field"><label for="fBook">账本</label><select id="fBook"><option value="">全部</option></select></div>
-            <div class="field"><label for="fType">类型</label><select id="fType">
-              <option value="">全部</option><option value="0">支出</option><option value="1">收入</option>
-              <option value="2">转账</option><option value="3">不计入</option>
-            </select></div>
-            <div class="field"><label for="fCate">分类</label><select id="fCate"><option value="">全部</option></select></div>
-            <div class="field"><label for="fAsset">资产</label><select id="fAsset"><option value="">全部</option></select></div>
-            <div class="field"><label for="fTag">标签</label><select id="fTag"><option value="">全部</option></select></div>
-            <div class="field"><label for="fQ">关键词</label><input id="fQ" placeholder="备注关键字（按 / 聚焦）"></div>
-            <div class="field"><label for="fMin">金额 ≥</label><input id="fMin" type="number" step="0.01" placeholder="0.00"></div>
-            <div class="field"><label for="fMax">金额 ≤</label><input id="fMax" type="number" step="0.01" placeholder="不限"></div>
-            <div class="field"><label>&nbsp;</label><button class="btn" id="btnReset">重置</button></div>
-            <div class="field">
-              <label for="fExportFmt">导出</label>
-              <div class="export-row">
-                <select id="fExportFmt">
-                  <option value="csv">CSV</option>
-                  <option value="md">Markdown</option>
-                  <option value="json">JSON</option>
-                  <option value="jsonl">JSONL</option>
-                </select>
-                <a class="btn ghost" id="btnCsv" href="#" title="按当前筛选导出">↓</a>
+          <article class="card month">
+            <header class="card-head">
+              <div><h2>本月收支</h2><p id="ovMonthLabel">—</p></div>
+              <select class="mini-select" id="ovMonth" aria-label="选择月份"></select>
+            </header>
+            <div class="month-row">
+              <div class="month-num">
+                <span class="lbl"><i class="swatch exp"></i>支出</span>
+                <b class="num exp" id="ovExpense" data-private>—</b>
+              </div>
+              <div class="month-num">
+                <span class="lbl"><i class="swatch inc"></i>收入</span>
+                <b class="num inc" id="ovIncome" data-private>—</b>
               </div>
             </div>
-          </div>
-        </section>
+            <div class="budget-line" id="ovBudgetLine" hidden>
+              <div class="budget-line-head"><span>本月预算进度</span><b id="ovBudgetText">—</b></div>
+              <div class="track"><i id="ovBudgetFill" style="width:0%"></i></div>
+            </div>
+            <div class="month-mini">
+              <div><span>结余</span><b id="ovNet" data-private>—</b></div>
+              <div><span>日均支出</span><b id="ovDaily" data-private>—</b></div>
+              <div><span>账单笔数</span><b id="ovCount">—</b></div>
+            </div>
+          </article>
 
-        <section class="panel">
-          <div class="summary" id="summaryBar">
-            <span class="sm-pill">筛选结果 <b id="smCount">—</b> 条</span>
-            <span class="sm-pill">支出 <b class="exp" id="smExpense">—</b></span>
-            <span class="sm-pill">收入 <b class="inc" id="smIncome">—</b></span>
-            <span class="sm-pill">净额 <b id="smNet">—</b></span>
+          <article class="card ai-card" id="aiEntryCard">
+            <div class="ai-card-orb" aria-hidden="true"></div>
+            <header class="card-head">
+              <div><h2>AI 助手</h2><p>自然语言问账单、查趋势</p></div>
+              <span class="live-dot">在线</span>
+            </header>
+            <p class="ai-card-hint" id="aiCardHint">「这个月钱都花哪儿了？」「帮我看看有没有异常支出」</p>
+            <button class="btn ai-cta" id="btnOpenAi" type="button">
+              <span>打开 AI 助手</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13.5 6.5 19 12l-5.5 5.5"/></svg>
+            </button>
+            <div class="ai-card-meta"><span>余额 <b id="aiCardBalance">—</b></span><span>今日 <b id="aiCardToday">—</b></span></div>
+          </article>
+        </div>
+
+        <div class="grid trend-grid">
+          <article class="card span-2">
+            <header class="card-head">
+              <div><h2>近 12 个月趋势</h2><p>月度支出与收入对比</p></div>
+              <div class="legend"><span><i class="swatch exp"></i>支出</span><span><i class="swatch inc"></i>收入</span></div>
+            </header>
+            <div class="chart chart-lg" id="ovTrend">
+              <div class="sk-chart" aria-hidden="true">
+                <span style="height:48%"></span><span style="height:62%"></span><span style="height:36%"></span>
+                <span style="height:74%"></span><span style="height:55%"></span><span style="height:82%"></span>
+                <span style="height:44%"></span><span style="height:68%"></span><span style="height:58%"></span>
+                <span style="height:76%"></span><span style="height:52%"></span><span style="height:64%"></span>
+              </div>
+            </div>
+          </article>
+          <article class="card">
+            <header class="card-head"><div><h2>支出构成</h2><p id="ovCatHint">本月分类占比</p></div></header>
+            <div class="donut-wrap">
+              <div class="chart donut" id="ovDonut"><div class="sk-donut" aria-hidden="true"></div></div>
+              <ul class="legend-list" id="ovCatLegend">
+                <li class="sk-legend"><span class="sk-line"></span></li>
+                <li class="sk-legend"><span class="sk-line"></span></li>
+                <li class="sk-legend"><span class="sk-line"></span></li>
+                <li class="sk-legend"><span class="sk-line"></span></li>
+              </ul>
+            </div>
+          </article>
+        </div>
+
+        <div class="grid two-col">
+          <article class="card">
+            <header class="card-head">
+              <div><h2>最近账单</h2><p>最新 8 笔记录</p></div>
+              <button class="link-btn" data-goto="bills" type="button">全部账单 →</button>
+            </header>
+            <ul class="bill-list" id="ovRecent">
+              <li class="skeleton-row"></li>
+              <li class="skeleton-row"></li>
+              <li class="skeleton-row"></li>
+              <li class="skeleton-row"></li>
+              <li class="skeleton-row"></li>
+            </ul>
+          </article>
+          <article class="card">
+            <header class="card-head"><div><h2>记账洞察</h2><p>消费节奏与异常预警</p></div></header>
+            <div class="insight-grid" id="ovInsights">
+              <div class="insight"><span>连续记账</span><b id="ovStreak">—</b></div>
+              <div class="insight"><span>环比上月</span><b id="ovMom">—</b></div>
+              <div class="insight"><span>最大单笔</span><b id="ovBiggest" data-private>—</b></div>
+              <div class="insight"><span>活跃账本</span><b id="ovBooks">—</b></div>
+            </div>
+            <div class="anomaly-list" id="ovAnomaly"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ 账单 ============ -->
+      <section class="view" id="view-bills" data-view="bills" hidden>
+        <div class="quick-row" id="quickRow">
+          <button class="chip on" data-range="month" type="button">本月</button>
+          <button class="chip" data-range="lastMonth" type="button">上月</button>
+          <button class="chip" data-range="week" type="button">本周</button>
+          <button class="chip" data-range="today" type="button">今天</button>
+          <button class="chip" data-range="year" type="button">本年</button>
+          <button class="chip" data-range="all" type="button">全部</button>
+          <span class="grow"></span>
+          <button class="chip ghost" id="btnAdvanced" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M7 12h10M10.5 17.5h3"/></svg>更多筛选
+          </button>
+          <div class="export-wrap">
+            <select class="mini-select" id="exportFmt" aria-label="导出格式">
+              <option value="csv">CSV</option>
+              <option value="md">Markdown</option>
+              <option value="json">JSON</option>
+              <option value="jsonl">JSONL</option>
+            </select>
+            <a class="btn" id="btnExport" href="#" title="按当前筛选导出">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+              <span class="label">导出</span>
+            </a>
           </div>
-          <div class="tablewrap">
-            <table>
+        </div>
+
+        <div class="card filters-card" id="filtersCard" hidden>
+          <div class="filter-grid">
+            <label class="field"><span>开始日期</span><input type="date" id="fSince"></label>
+            <label class="field"><span>结束日期</span><input type="date" id="fUntil"></label>
+            <label class="field"><span>账本</span><select id="fBook"><option value="">全部账本</option></select></label>
+            <label class="field"><span>类型</span><select id="fType">
+              <option value="">全部类型</option><option value="0">支出</option><option value="1">收入</option>
+              <option value="2">转账</option><option value="3">不计入</option>
+            </select></label>
+            <label class="field"><span>分类</span><select id="fCate"><option value="">全部分类</option></select></label>
+            <label class="field"><span>资产</span><select id="fAsset"><option value="">全部资产</option></select></label>
+            <label class="field"><span>标签</span><select id="fTag"><option value="">全部标签</option></select></label>
+            <label class="field field-wide"><span>关键词</span><input id="fQ" placeholder="备注关键字（按 / 聚焦）"></label>
+            <label class="field"><span>金额 ≥</span><input id="fMin" type="number" step="0.01" placeholder="0.00"></label>
+            <label class="field"><span>金额 ≤</span><input id="fMax" type="number" step="0.01" placeholder="不限"></label>
+            <div class="field actions">
+              <button class="btn" id="btnReset" type="button">重置筛选</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary-bar" id="summaryBar">
+          <span class="sm-pill">筛选 <b id="smCount">—</b> 条</span>
+          <span class="sm-pill"><i class="swatch exp"></i>支出 <b class="exp" id="smExpense" data-private>—</b></span>
+          <span class="sm-pill"><i class="swatch inc"></i>收入 <b class="inc" id="smIncome" data-private>—</b></span>
+          <span class="sm-pill">净额 <b id="smNet" data-private>—</b></span>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="table" id="billTable">
               <thead>
                 <tr>
-                  <th class="nosort" style="width:38px"><input type="checkbox" id="chkAll" title="全选本页"></th>
-                  <th data-sort="time_desc" id="thTime">时间</th>
-                  <th class="nosort">类型</th>
-                  <th data-sort="amount_desc" id="thAmount" style="text-align:right">金额</th>
-                  <th class="nosort">分类</th>
-                  <th class="nosort">资产</th>
-                  <th class="nosort">备注</th>
-                  <th class="nosort">标签</th>
-                  <th class="nosort">账本</th>
-                  <th class="nosort" style="text-align:right">操作</th>
+                  <th class="col-check"><input type="checkbox" id="chkAll" title="全选本页" aria-label="全选本页"></th>
+                  <th class="sortable" data-sort="time_desc" id="thTime">时间<span class="sort-ind" aria-hidden="true"></span></th>
+                  <th>类型</th>
+                  <th class="num sortable" data-sort="amount_desc" id="thAmount">金额<span class="sort-ind" aria-hidden="true"></span></th>
+                  <th>分类</th>
+                  <th>资产</th>
+                  <th>备注</th>
+                  <th>标签</th>
+                  <th>账本</th>
+                  <th class="col-ops">操作</th>
                 </tr>
               </thead>
-              <tbody id="tbody"></tbody>
+              <tbody id="billBody"></tbody>
             </table>
           </div>
-          <div class="empty" id="empty" style="display:none">
-            <div class="big">∅</div>
-            没有符合条件的账单<br>
-            <span style="font-size:12px">试试放宽筛选，或点「同步最新」拉取上游数据</span>
+          <div class="empty-state" id="billEmpty" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5.5 3.5h13a1 1 0 0 1 1 1v16l-2.5-1.7-2.5 1.7-2.5-1.7-2.5 1.7-2.5-1.7-2.5 1.7v-16a1 1 0 0 1 1-1Z"/><path d="M9 10h6M9 13.5h3.5"/></svg>
+            </div>
+            <b>当前筛选下没有账单</b>
+            <span>试试切换时间范围、清空关键词，或点击右上角「同步」拉取最新数据</span>
           </div>
-          <div class="pager">
-            <span class="info" id="pagerInfo"></span>
-            <select id="pageSize" style="width:auto">
-              <option value="20">20 条/页</option>
-              <option value="50" selected>50 条/页</option>
-              <option value="100">100 条/页</option>
-              <option value="200">200 条/页</option>
+          <footer class="table-foot">
+            <span class="info" id="pagerInfo">—</span>
+            <select class="mini-select" id="pageSize" aria-label="每页条数">
+              <option value="20">20 / 页</option>
+              <option value="50" selected>50 / 页</option>
+              <option value="100">100 / 页</option>
+              <option value="200">200 / 页</option>
             </select>
-            <button class="btn" id="btnPrev">上一页</button>
-            <button class="btn" id="btnNext">下一页</button>
-          </div>
-        </section>
+            <button class="btn sm" id="btnPrev" type="button">上一页</button>
+            <button class="btn sm" id="btnNext" type="button">下一页</button>
+          </footer>
+        </div>
       </section>
 
       <!-- ============ 分析 ============ -->
-      <section class="page" id="page-budget" hidden>
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <div class="panel-title">预算执行</div>
-              <div class="panel-hint">预算额度来自钱迹客户端（用 import-local 导入），已用金额按本地账单实时算</div>
-            </div>
-            <div class="panel-actions">
-              <select id="budgetMonth" style="min-width:130px"></select>
-            </div>
-          </div>
-          <div id="budgetBody"><div class="skeleton">加载中…</div></div>
-        </section>
-      </section>
-
-      <section class="page" id="page-analysis" hidden>
-        <section class="cards" id="insightCards">
-          <div class="stat"><div class="k">连续记账</div><div class="v" id="inStreak">—</div><div class="sub">连续有记录的天数</div></div>
-          <div class="stat"><div class="k">本月日均支出</div><div class="v exp" id="inDaily">—</div><div class="sub">本月支出 ÷ 天数</div></div>
-          <div class="stat"><div class="k">环比上月</div><div class="v" id="inMom">—</div><div class="sub">支出相对上月变化</div></div>
-          <div class="stat"><div class="k">本月最大单笔</div><div class="v exp" id="inBiggest">—</div><div class="sub" id="inBiggestSub"></div></div>
-          <div class="stat"><div class="k">累计记账天数</div><div class="v" id="inDays">—</div><div class="sub">有过记录的天数</div></div>
-        </section>
-
-        <section class="panel" id="anomalyPanel" style="display:none">
-          <div class="panel-head">
-            <span class="panel-title">异常支出提醒</span>
-            <span class="panel-hint">本月单笔超过月均 3 倍且大于 100 元</span>
-          </div>
-          <div class="anomaly" id="anomalyBox"></div>
-        </section>
-
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px" id="analysisTwoCol">
-          <section class="panel">
-            <div class="panel-head"><span class="panel-title">支出分类占比</span><span class="panel-hint" id="catRangeHint"></span></div>
-            <div class="bars" id="catBars"><div class="skeleton">加载中…</div></div>
-          </section>
-          <section class="panel">
-            <div class="panel-head"><span class="panel-title">资产分布</span><span class="panel-hint">当前余额</span></div>
-            <div class="bars" id="assetBars"><div class="skeleton">加载中…</div></div>
-          </section>
+      <section class="view" id="view-analysis" data-view="analysis" hidden>
+        <div class="grid kpi-row" id="insightCards">
+          <article class="card kpi"><span>连续记账</span><b id="inStreak">—</b><i>连续有记录的天数</i></article>
+          <article class="card kpi"><span>本月日均支出</span><b class="exp" id="inDaily" data-private>—</b><i>本月支出 ÷ 经过天数</i></article>
+          <article class="card kpi"><span>环比上月</span><b id="inMom">—</b><i>支出较上月变化</i></article>
+          <article class="card kpi"><span>本月最大单笔</span><b class="exp" id="inBiggest" data-private>—</b><i id="inBiggestSub">—</i></article>
+          <article class="card kpi"><span>累计记账天数</span><b id="inDays">—</b><i>有记录的历史总天数</i></article>
         </div>
 
-        <section class="panel">
-          <div class="panel-head"><span class="panel-title">消费星期分布</span><span class="panel-hint">看钱主要花在哪天</span></div>
-          <div class="wbar" id="weekBars"><div class="skeleton">加载中…</div></div>
-        </section>
+        <article class="card anomaly-card" id="anomalyPanel" hidden>
+          <header class="card-head">
+            <div><h2>异常支出提醒</h2><p>本月单笔超过月均 3 倍且高于 100 元的记录</p></div>
+            <span class="status-pill warn">需留意</span>
+          </header>
+          <div class="anomaly" id="anomalyBox"></div>
+        </article>
 
-        <section class="panel">
-          <div class="panel-head"><span class="panel-title">月度趋势</span><span class="panel-hint">近 12 个月</span></div>
-          <div class="trend" id="trend2"><div class="skeleton">加载中…</div></div>
-        </section>
+        <div class="grid two-col">
+          <article class="card">
+            <header class="card-head"><div><h2>支出分类排行</h2><p id="catRangeHint">全部时间</p></div></header>
+            <div class="bars" id="catBars">
+              <div class="sk-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            </div>
+          </article>
+          <article class="card">
+            <header class="card-head"><div><h2>资产分布</h2><p>各账户当前余额</p></div></header>
+            <div class="bars" id="assetBars">
+              <div class="sk-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            </div>
+          </article>
+        </div>
+
+        <article class="card section-gap">
+          <header class="card-head"><div><h2>消费星期分布</h2><p>周一到周日，哪天更爱花钱</p></div></header>
+          <div class="chart weekday" id="weekChart">
+            <div class="sk-chart sk-week" aria-hidden="true">
+              <span style="height:45%"></span><span style="height:52%"></span><span style="height:48%"></span>
+              <span style="height:60%"></span><span style="height:75%"></span><span style="height:92%"></span><span style="height:84%"></span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card section-gap">
+          <header class="card-head">
+            <div><h2>月度趋势</h2><p>近 12 个月收支曲线</p></div>
+            <div class="legend"><span><i class="swatch exp"></i>支出</span><span><i class="swatch inc"></i>收入</span></div>
+          </header>
+          <div class="chart chart-lg" id="anTrend">
+            <div class="sk-chart" aria-hidden="true">
+              <span style="height:42%"></span><span style="height:66%"></span><span style="height:50%"></span>
+              <span style="height:78%"></span><span style="height:60%"></span><span style="height:72%"></span>
+              <span style="height:48%"></span><span style="height:80%"></span><span style="height:56%"></span>
+              <span style="height:64%"></span><span style="height:70%"></span><span style="height:54%"></span>
+            </div>
+          </div>
+        </article>
       </section>
 
-      <!-- ============ 操作历史 ============ -->
-      <section class="page" id="page-history" hidden>
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-title">修改记录</span>
-            <span class="panel-hint">本服务对账单的每次修改与撤销，含改前改后快照</span>
+      <!-- ============ 预算 ============ -->
+      <section class="view" id="view-budget" data-view="budget" hidden>
+        <article class="card">
+          <header class="card-head">
+            <div><h2>预算执行</h2><p>额度来自钱迹客户端（import-local 导入），已用按本地账单实时汇总</p></div>
+            <select class="mini-select" id="budgetMonth" aria-label="预算月份"></select>
+          </header>
+          <div class="budget-list" id="budgetBody">
+            <div class="sk-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
           </div>
-          <div class="tablewrap">
-            <table>
-              <thead>
-                <tr>
-                  <th class="nosort">时间</th>
-                  <th class="nosort">动作</th>
-                  <th class="nosort">账单 ID</th>
-                  <th class="nosort">变化</th>
-                  <th class="nosort" style="text-align:right">操作</th>
-                </tr>
-              </thead>
+        </article>
+
+        <article class="card pace-card">
+          <header class="card-head">
+            <div><h2>本月支出节奏</h2><p>累计支出与预算的赛跑，看还剩多少天、每天能花多少</p></div>
+            <span class="pace-badge" id="paceBadge">—</span>
+          </header>
+          <div class="pace-grid">
+            <div class="pace-stat"><span>已过天数</span><b id="paceDays">—</b></div>
+            <div class="pace-stat"><span>日均支出</span><b id="paceAvg">—</b></div>
+            <div class="pace-stat"><span>按此推算月底</span><b id="paceForecast">—</b></div>
+            <div class="pace-stat"><span>剩余每日可用</span><b id="paceSafe">—</b></div>
+          </div>
+          <div class="chart pace-chart" id="paceChart"></div>
+        </article>
+      </section>
+
+      <!-- ============ 历史 ============ -->
+      <section class="view" id="view-history" data-view="history" hidden>
+        <article class="card table-card">
+          <header class="card-head table-card-head"><div><h2>修改记录</h2><p>每次新增、修改与删除均保留快照，支持一键回滚</p></div></header>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>时间</th><th>动作</th><th>账单 ID</th><th>变化摘要</th><th class="col-ops">操作</th></tr></thead>
               <tbody id="auditBody"></tbody>
             </table>
           </div>
-          <div class="empty" id="auditEmpty" style="display:none">
-            <div class="big">◷</div>
-            还没有修改记录<br>
-            <span style="font-size:12px">在账单页点「编辑」改动后，这里会留下可回滚的快照</span>
+          <div class="empty-state" id="auditEmpty" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="M12 8.5v4l2.8 1.6"/></svg>
+            </div>
+            <b>还没有修改记录</b>
+            <span>编辑或删除账单后，这里会保留可随时回滚的变更快照</span>
           </div>
-          <div class="pager">
-            <span class="info" id="auditPagerInfo"></span>
-            <button class="btn" id="auditPrev">上一页</button>
-            <button class="btn" id="auditNext">下一页</button>
-          </div>
-        </section>
+          <footer class="table-foot">
+            <span class="info" id="auditPagerInfo">—</span>
+            <button class="btn sm" id="auditPrev" type="button">上一页</button>
+            <button class="btn sm" id="auditNext" type="button">下一页</button>
+          </footer>
+        </article>
+      </section>
+
+      <!-- ============ AI ============ -->
+      <section class="view view-ai" id="view-ai" data-view="ai" hidden>
+        <div class="ai-layout">
+          <article class="card ai-chat">
+            <header class="ai-chat-head">
+              <div class="ai-title">
+                <span class="ai-avatar" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
+                </span>
+                <div><h2>账单 AI</h2><p id="aiStatus">正在连接…</p></div>
+              </div>
+              <div class="ai-tools">
+                <select class="mini-select" id="aiModel" aria-label="选择 AI 模型"></select>
+                <button class="btn sm" id="btnAiHistory" type="button">历史</button>
+                <button class="btn sm" id="btnAiNew" type="button">新对话</button>
+              </div>
+            </header>
+            <div class="ai-messages" id="aiMessages">
+              <div class="ai-welcome" id="aiWelcome">
+                <div class="ai-orb" aria-hidden="true"></div>
+                <h3>把钱花在哪儿，我帮你看清楚</h3>
+                <p>我读过你的账单库，可以直接回答收支、分类、趋势、预算与中转站花费。</p>
+                <div class="ai-suggest" id="aiSuggest"></div>
+              </div>
+            </div>
+            <button class="ai-jump" id="btnAiJump" type="button" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13m0 0 5-5m-5 5-5-5"/></svg>
+              <span>回到底部</span>
+            </button>
+            <form class="ai-composer" id="aiForm">
+              <textarea id="aiInput" rows="1" placeholder="问点什么，比如「上个月外卖花了多少，比前月多吗？」"></textarea>
+              <button class="btn primary ai-send" id="btnAiSend" type="submit" aria-label="发送消息">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12 19.5 5l-6.8 15-2.1-6.2L4.5 12Z"/></svg>
+              </button>
+              <div class="ai-composer-foot">
+                <span id="aiHint">Enter 发送 · Shift+Enter 换行</span>
+                <button type="button" class="link-btn" id="btnAiStop" hidden>停止生成</button>
+              </div>
+            </form>
+          </article>
+
+          <aside class="ai-side">
+            <article class="card side-card">
+              <header class="card-head">
+                <div><h2>中转站额度</h2><p id="aiUsageAt">—</p></div>
+                <button class="icon-btn sm" id="btnUsageRefresh" type="button" title="刷新额度" aria-label="刷新额度">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.2 5.6"/><path d="M20 5.5v6h-6"/></svg>
+                </button>
+              </header>
+              <div class="balance">
+                <b id="aiBalance">—</b>
+                <span id="aiBalanceUnit"></span>
+              </div>
+              <div class="balance-rows">
+                <div><span>今日消耗</span><b id="aiToday">—</b></div>
+                <div><span>累计消耗</span><b id="aiTotal">—</b></div>
+                <div><span>本地对话</span><b id="aiLocal">—</b></div>
+              </div>
+              <div class="spark" id="aiUsageSpark"></div>
+            </article>
+
+            <article class="card side-card">
+              <header class="card-head"><div><h2>快捷提问</h2><p>点一下立即分析</p></div></header>
+              <div class="quick-asks" id="aiQuickAsks"></div>
+            </article>
+
+            <article class="card side-card">
+              <header class="card-head">
+                <div><h2>知识库</h2><p id="aiKnowAt">—</p></div>
+                <button class="link-btn" id="btnKnowRefresh" type="button">重建</button>
+              </header>
+              <div class="know-brief" id="aiKnow"></div>
+            </article>
+          </aside>
+        </div>
       </section>
     </div>
   </main>
 </div>
 
-<div class="batchbar" id="batchBar">
-  <span class="cnt">已选 <b id="selCount">0</b> 条</span>
-  <button class="btn sm" id="btnBulkCate">改分类</button>
-  <button class="btn sm" id="btnBulkTag">改标签</button>
-  <button class="btn sm" id="btnBulkAsset">改资产</button>
-  <button class="btn sm" id="btnBulkBook">改账本</button>
-  <button class="btn sm ghost" id="btnBulkClear">取消选择</button>
+<!-- 批量操作条 -->
+<div class="batchbar" id="batchBar" hidden>
+  <span class="batch-count">已选 <b id="selCount">0</b> 条</span>
+  <button class="btn sm" id="btnBulkCate" type="button">改分类</button>
+  <button class="btn sm" id="btnBulkAsset" type="button">改资产</button>
+  <button class="btn sm" id="btnBulkTag" type="button">改标签</button>
+  <button class="btn sm danger" id="btnBulkDelete" type="button">删除</button>
+  <button class="btn sm ghost" id="btnBulkClear" type="button">取消</button>
 </div>
 
-<div id="drawer-root"><div id="drawer-mask"></div><aside class="drawer" id="drawer"></aside></div>
-<div id="lightbox">
-  <button class="x" id="lbClose">×</button>
+<!-- 抽屉 / 弹窗 / 灯箱 / toast -->
+<div class="drawer-root" id="drawerRoot" hidden>
+  <div class="drawer-mask" id="drawerMask"></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true"></aside>
+</div>
+<div class="modal-root" id="modalRoot" hidden>
+  <div class="modal-mask" id="modalMask"></div>
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+<div class="lightbox" id="lightbox" hidden>
+  <button class="lightbox-x" id="lbClose" type="button" aria-label="关闭大图">×</button>
   <img id="lbImg" alt="凭证大图">
-  <div class="cap" id="lbCap"></div>
+  <div class="lightbox-cap" id="lbCap"></div>
 </div>
-<div id="modal-root"><div class="mask" id="mask"></div><div class="dialog" id="dialog"></div></div>
-<div id="toast"></div>
+<div class="session-drawer" id="sessionDrawer" hidden>
+  <div class="session-panel card">
+    <header class="card-head">
+      <div><h2>历史对话</h2><p>保存在本机</p></div>
+      <button class="icon-btn sm" id="btnSessionClose" type="button" aria-label="关闭历史对话">×</button>
+    </header>
+    <div class="session-list" id="sessionList"></div>
+  </div>
+</div>
+<div class="toast-stack" id="toasts"></div>
 
-<!-- 登录 / 首次设置 -->
-<div id="authGate">
-  <div class="authcard">
-    <div class="mark">钱</div>
-    <h2 id="authTitle">登录钱迹账号</h2>
-    <p class="sub" id="authSub">输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。</p>
-    <div class="err" id="authErr"></div>
-
-    <div id="keyStep" style="display:none">
-      <div class="field">
-        <label for="authKey">访问密钥</label>
-        <input id="authKey" type="password" placeholder="部署时设置的 QIANJI_API_KEY" autocomplete="off">
-      </div>
+<!-- 登录 / 访问密钥 -->
+<div class="gate" id="gate" hidden>
+  <div class="gate-card card">
+    <div class="gate-brand">
+      <span class="brand-mark big" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M4 15.5c2.1-5.6 4.7-8.4 6.7-4.7 2 3.7 3 4.3 6.8-1.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="19" cy="17.8" r="1.7" fill="currentColor"/>
+        </svg>
+      </span>
+      <h2 id="gateTitle">登录钱迹账号</h2>
+      <p id="gateSub">账号密码只用于换取同步 token，保存在本机 /data 目录</p>
     </div>
-
-    <div id="loginStep">
-      <div class="field">
-        <label for="authEmail">钱迹账号（邮箱）</label>
-        <input id="authEmail" type="email" placeholder="you@example.com" autocomplete="username">
+    <div class="gate-body">
+      <label class="field" id="keyStep" hidden>
+        <span>访问密钥</span>
+        <input id="gateKey" type="password" autocomplete="current-password" placeholder="QIANJI_API_KEY">
+      </label>
+      <label class="field" id="emailStep">
+        <span>钱迹邮箱</span>
+        <input id="gateEmail" type="email" autocomplete="username" placeholder="you@example.com">
+      </label>
+      <label class="field" id="passStep">
+        <span>密码</span>
+        <input id="gatePassword" type="password" autocomplete="current-password" placeholder="••••••••">
+      </label>
+      <div class="gate-err" id="gateErr" hidden></div>
+      <button class="btn primary wide" id="gateSubmit" type="button">登录</button>
+      <div class="gate-foot">
+        <button class="link-btn" id="gateOffline" type="button">离线浏览已缓存账单 →</button>
+        <a class="link-btn" href="/ai" target="_blank" rel="noopener">AI 接入说明</a>
       </div>
-      <div class="field">
-        <label for="authPassword">密码</label>
-        <input id="authPassword" type="password" placeholder="钱迹 App 的登录密码" autocomplete="current-password">
-      </div>
-    </div>
-
-    <button class="btn primary" id="authSubmit">登录</button>
-    <button class="btn ghost" id="authOffline" style="display:none">先看本地导入的数据</button>
-    <button class="toggle" id="authSwitch" style="display:none"></button>
-
-    <div class="note">
-      登录状态会保存在容器内的 <code>data/qianji.db</code>，重启不用重新登录。<br>
-      没有账号？请先在钱迹 App 里注册。
     </div>
   </div>
 </div>
 
-<script type="module">
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
-
-const state = {
-  meta: null,
-  items: [],
-  total: 0,
-  limit: 50,
-  offset: 0,
-  order: "time_desc",
-  selected: new Set(),
-  page: "bills",
-  auditOffset: 0,
-  auditTotal: 0,
-  analysisLoaded: false,
-  overview: null,
-  offline: false,
-};
-
-const TYPE_LABEL = {0:"支出",1:"收入",2:"转账",3:"不计入",4:"收款",6:"借入",7:"借出",9:"还款",10:"债务利息",11:"借款利息"};
-const typeLabel = (t) => TYPE_LABEL[t] ?? `类型${t}`;
-const money = (v) => Number(v || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function tsText(ts){
-  const d = new Date(Number(ts) * 1000);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function tsToLocalInput(ts){
-  const d = new Date(Number(ts) * 1000);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/* ---------- 顶部进度条 ---------- */
-let inflight = 0;
-function progStart(){ inflight++; $("progress").classList.add("on"); $("progress").style.width = "18%"; }
-function progEnd(){
-  inflight = Math.max(0, inflight - 1);
-  if (!inflight){
-    $("progress").style.width = "100%";
-    setTimeout(() => { $("progress").classList.remove("on"); $("progress").style.width = "0"; }, 260);
-  } else {
-    $("progress").style.width = Math.min(90, 18 + inflight * 14) + "%";
-  }
-}
-
-function toast(msg, kind){
-  const box = $("toast");
-  const el = document.createElement("div");
-  el.className = "toast " + (kind || "");
-  el.textContent = msg;
-  box.appendChild(el);
-  requestAnimationFrame(() => el.classList.add("show"));
-  setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 240); }, 3200);
-}
-
-async function api(path, opts){
-  progStart();
-  try {
-    const headers = { "Content-Type": "application/json" };
-    const key = localStorage.getItem("qj-apikey");
-    if (key) headers["X-API-Key"] = key;
-    const res = await fetch(path, Object.assign({ headers }, opts || {}));
-    let body = null;
-    try { body = await res.json(); } catch (e) { body = null; }
-    if (!res.ok){
-      const msg = (body && (body.error || body.em || body.detail)) || `HTTP ${res.status}`;
-      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-      err.status = res.status;
-      throw err;
-    }
-    return body;
-  } finally { progEnd(); }
-}
-
-/* ---------- 登录门 ---------- */
-function showAuth(opts){
-  const { needKey, needLogin, err, offlineReady } = opts || {};
-  $("authGate").classList.add("show");
-  const box = $("authErr");
-  box.classList.toggle("show", Boolean(err));
-  box.textContent = err || "";
-
-  $("keyStep").style.display = needKey ? "block" : "none";
-  $("loginStep").style.display = needLogin && !needKey ? "block" : "none";
-  // 导过本地数据时给一个只读入口
-  $("authOffline").style.display = needLogin && !needKey && offlineReady ? "block" : "none";
-
-  if (needKey){
-    $("authTitle").textContent = "需要访问密钥";
-    $("authSub").textContent = "这个服务设置了 QIANJI_API_KEY，请先输入部署时的密钥。";
-    $("authSubmit").textContent = "继续";
-    $("authSwitch").style.display = "none";
-    setTimeout(() => $("authKey").focus(), 60);
-  } else if (needLogin){
-    $("authTitle").textContent = "登录钱迹账号";
-    $("authSub").textContent = offlineReady
-      ? "登录后会同步最新账单；也可以先用「查看本地数据」，只看客户端上次同步的快照（只读）。"
-      : "输入钱迹 App 的登录邮箱与密码。密码只用于换取同步令牌，落库只存 MD5，不会明文保存。";
-    $("authSubmit").textContent = "登录";
-    $("authSwitch").style.display = "none";
-    setTimeout(() => $("authEmail").focus(), 60);
-  }
-}
-function hideAuth(){ $("authGate").classList.remove("show"); }
-
-async function doAuth(){
-  const errBox = $("authErr");
-  errBox.classList.remove("show");
-  const needKey = $("keyStep").style.display !== "none";
-
-  if (needKey){
-    const key = $("authKey").value.trim();
-    if (!key){ errBox.textContent = "请输入访问密钥"; errBox.classList.add("show"); return; }
-    localStorage.setItem("qj-apikey", key);
-    $("authSubmit").disabled = true;
-    try {
-      // 换一个 HttpOnly Cookie：浏览器的 <img> 带不了自定义头，
-      // 没这个 Cookie 的话凭证图片会 401
-      await api("/api/v1/auth/session", { method: "POST" });
-      const h = await api("/api/v1/health");
-      if (h.logged_in){ hideAuth(); await startApp(); }
-      else showAuth({ needLogin: true });
-    } catch (e) {
-      localStorage.removeItem("qj-apikey");
-      showAuth({ needKey: true, err: "密钥不正确：" + e.message });
-    } finally { $("authSubmit").disabled = false; }
-    return;
-  }
-
-  const email = $("authEmail").value.trim();
-  const password = $("authPassword").value;
-  if (!email || !password){
-    errBox.textContent = "邮箱和密码都要填";
-    errBox.classList.add("show");
-    return;
-  }
-  $("authSubmit").disabled = true;
-  $("authSubmit").textContent = "登录中…";
-  try {
-    await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-    $("authPassword").value = "";
-    hideAuth();
-    updateAccount({ logged_in: true, email });
-    toast("登录成功，正在同步账单…", "ok");
-    await startApp();
-    // 登录后自动拉一次最新数据
-    try { await api("/api/v1/sync", { method: "POST" }); } catch (e) { /* 同步失败不影响浏览 */ }
-    await refreshAll();
-  } catch (e) {
-    errBox.textContent = "登录失败：" + e.message;
-    errBox.classList.add("show");
-  } finally {
-    $("authSubmit").disabled = false;
-    $("authSubmit").textContent = "登录";
-  }
-}
-
-$("authSubmit").onclick = doAuth;
-$("authOffline").onclick = enterOffline;
-$("authEmail").addEventListener("keydown", (e) => { if (e.key === "Enter") $("authPassword").focus(); });
-$("authPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
-$("authKey").addEventListener("keydown", (e) => { if (e.key === "Enter") doAuth(); });
-
-async function doLogout(){
-  const ok = await confirmDialog("退出登录？", "会清空本服务保存的钱迹凭据，下次需要重新输入账号密码。", "退出登录", true);
-  if (!ok) return;
-  try {
-    await api("/api/v1/auth/logout", { method: "POST" });
-    toast("已退出登录", "ok");
-    location.reload();
-  } catch (e) { toast("退出失败：" + e.message, "err"); }
-}
-$("btnLogout").onclick = (ev) => { ev.stopPropagation(); doLogout(); };
-
-/* ---------- 主题 ---------- */
-function applyTheme(mode){
-  const dark = mode === "dark" || (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-  localStorage.setItem("qj-theme", mode);
-}
-$("btnTheme").onclick = () => {
-  clearTimeout(window.__qjThemeTimer);
-  window.__qjThemeTimer = setTimeout(() => {
-    const eff = document.documentElement.getAttribute("data-theme");
-    const next = eff === "dark" ? "light" : "dark";
-    applyTheme(next);
-    toast("主题：" + (next === "dark" ? "深色" : "浅色") + "（双击恢复跟随系统）");
-  }, 200);
-};
-$("btnTheme").ondblclick = () => {
-  clearTimeout(window.__qjThemeTimer);
-  applyTheme("auto");
-  toast("主题：跟随系统");
-};
-applyTheme(localStorage.getItem("qj-theme") || "auto");
-
-/* ---------- 弹窗 / 抽屉 ---------- */
-function closeModal(){ $("modal-root").classList.remove("show"); $("dialog").innerHTML = ""; $("mask").onclick = null; }
-function openModal(html){ $("dialog").innerHTML = html; $("modal-root").classList.add("show"); }
-function confirmDialog(title, text, okText, danger, extraHtml){
-  return new Promise((resolve) => {
-    openModal(`
-      <h3>${esc(title)}</h3>
-      ${text ? `<div class="hint">${esc(text)}</div>` : ""}
-      ${extraHtml || ""}
-      <div class="actions">
-        <button class="btn" id="dlgCancel">取消</button>
-        <button class="btn ${danger ? "danger" : "primary"}" id="dlgOk">${esc(okText || "确定")}</button>
-      </div>`);
-    $("dlgCancel").onclick = () => { closeModal(); resolve(false); };
-    $("mask").onclick = () => { closeModal(); resolve(false); };
-    $("dlgOk").onclick = () => { closeModal(); resolve(true); };
-  });
-}
-
-const DIFF_LABELS = {
-  money: "金额", type: "类型", cateid: "分类", assetid: "资产", bookid: "账本",
-  time: "时间", remark: "备注", extra: "标签", images: "图片",
-  fromid: "转出资产", targetid: "转入资产",
-};
-
-/** 把 before/after 渲染成中文差异块。必须在弹窗显示前就放进去，否则确认时看不到。 */
-function diffRowsHtml(before, after){
-  if (!before || !after) return "";
-  const rows = [];
-  Object.keys(DIFF_LABELS).forEach((k) => {
-    let b = before[k], a = after[k];
-    if (k === "extra"){
-      b = (before.extra && before.extra.tags) || [];
-      a = (after.extra && after.extra.tags) || [];
-    }
-    if (JSON.stringify(b) === JSON.stringify(a)) return;
-    if ((k === "fromid" || k === "targetid") &&
-        (b === null || b === undefined || b === -1) &&
-        (a === null || a === undefined || a === -1)) return;
-    const fmt = (v) => {
-      if (k === "money") return money(v);
-      if (k === "type") return typeLabel(v);
-      if (k === "time") return tsText(v);
-      return typeof v === "string" ? v : JSON.stringify(v);
-    };
-    rows.push(`<div><span class="k">${esc(DIFF_LABELS[k])}</span>　<span class="o">${esc(fmt(b))}</span> → <span class="n">${esc(fmt(a))}</span></div>`);
-  });
-  return rows.length ? `<div class="diffbox">${rows.join("")}</div>` : "";
-}
-/* 审计动作的中文名与配色 */
-const ACTION_LABELS = {
-  update: ["修改", "var(--patch)"],
-  create: ["新增", "var(--post)"],
-  delete: ["删除", "var(--delete)"],
-  restore: ["恢复", "var(--income)"],
-  undo: ["撤销", "var(--patch)"],
-};
-function actionTag(action){
-  const [label, color] = ACTION_LABELS[action] || [String(action), "var(--muted)"];
-  return `<span style="color:${color};font-weight:600">${esc(label)}</span>`;
-}
-
-/** 审计记录的差异描述：新增/删除没有 diff，用内容摘要代替。 */
-function auditSummary(a){
-  if (a.action === "create"){
-    const b = a.after || {};
-    return `新增：${money(b.money)} ${b.remark || ""}`.trim();
-  }
-  if (a.action === "delete"){
-    const b = a.before || {};
-    return `删除：${money(b.money)} ${b.remark || ""}`.trim();
-  }
-  return diffText(a.before, a.after);
-}
-
-function closeDrawer(){ $("drawer-root").classList.remove("show"); $("drawer").innerHTML = ""; $("drawer-mask").onclick = null; }
-$("drawer-mask").onclick = closeDrawer;
-
-/* ---------- 大图预览 ---------- */
-function openLightbox(src, caption){
-  $("lbImg").src = src;
-  $("lbCap").textContent = caption || "";
-  $("lightbox").classList.add("show");
-}
-function closeLightbox(){
-  $("lightbox").classList.remove("show");
-  $("lbImg").src = "";
-}
-$("lightbox").onclick = (ev) => { if (ev.target.id !== "lbImg") closeLightbox(); };
-$("lbClose").onclick = closeLightbox;
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape"){
-    // 只关最上面一层：大图 > 弹窗 > 抽屉
-    if ($("lightbox").classList.contains("show")){ closeLightbox(); return; }
-    if ($("modal-root").classList.contains("show")){ closeModal(); return; }
-    closeDrawer();
-    return;
-  }
-  const tag = (e.target.tagName || "").toLowerCase();
-  const typing = tag === "input" || tag === "select" || tag === "textarea";
-  if (e.key === "/" && !typing){ e.preventDefault(); switchPage("bills"); $("fQ").focus(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s"){ e.preventDefault(); $("btnSync").click(); }
-  if (e.key.toLowerCase() === "r" && !typing && !e.ctrlKey && !e.metaKey){ $("btnRefresh").click(); }
-});
-
-/* ---------- 页面切换 ---------- */
-const PAGE_META = {
-  bills: { title: "账单", sub: "按条件筛选、查看与修改" },
-  analysis: { title: "分析", sub: "消费结构、节奏与异常" },
-  budget: { title: "预算", sub: "预算额度与实际支出对比" },
-  history: { title: "操作历史", sub: "本服务对账单的改动留痕" },
-};
-function switchPage(page){
-  state.page = page;
-  document.querySelectorAll(".navitem[data-page]").forEach((t) => t.classList.toggle("on", t.dataset.page === page));
-  ["bills","analysis","budget","history"].forEach((p) => {
-    const el = $(`page-${p}`);
-    if (el) el.hidden = p !== page;
-  });
-  const pm = PAGE_META[page] || PAGE_META.bills;
-  $("pageTitle").textContent = pm.title;
-  $("pageSub").textContent = pm.sub;
-  if (page === "analysis") loadAnalysis();
-  if (page === "budget") loadBudget();
-  if (page === "history") loadAudit(0);
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-document.querySelectorAll(".navitem[data-page]").forEach((el) => {
-  el.onclick = () => switchPage(el.dataset.page);
-});
-
-/* ---------- 详情抽屉 ---------- */
-function diffText(before, after){
-  if (!before || !after) return "—";
-  const keys = ["money", "type", "cateid", "assetid", "remark", "bookid", "time", "extra"];
-  const parts = [];
-  keys.forEach((k) => {
-    if (JSON.stringify(before[k]) !== JSON.stringify(after[k])){
-      if (k === "extra"){
-        const bt = (before.extra && before.extra.tags) || [];
-        const at = (after.extra && after.extra.tags) || [];
-        if (JSON.stringify(bt) !== JSON.stringify(at)) parts.push(`标签 ${JSON.stringify(bt)}→${JSON.stringify(at)}`);
-        return;
-      }
-      parts.push(`${k} ${JSON.stringify(before[k])}→${JSON.stringify(after[k])}`);
-    }
-  });
-  return parts.join("；") || "无字段变化";
-}
-
-async function openDetail(id){
-  $("drawer-root").classList.add("show");
-  $("drawer").innerHTML = `<div class="skeleton">加载中…</div>`;
-  $("drawer-mask").onclick = closeDrawer;
-  try {
-    const r = await api(`/api/v1/bills/${encodeURIComponent(id)}`);
-    const b = r.item;
-    const meta = state.meta || {};
-    const catNames = meta.category_names || {}, assetNames = meta.asset_names || {};
-    const bookNames = {}; (meta.books || []).forEach((x) => { bookNames[String(x.bookid)] = x.name; });
-    const extra = b.extra && typeof b.extra === "object" ? b.extra : {};
-    const tags = Array.isArray(extra.tags) ? extra.tags : [];
-    const images = Array.isArray(b.images) ? b.images : [];
-    // 走本服务代理：私有七牛空间裸 key 会 401，代理会补 !样式 并缓存到本地
-    const thumbUrls = images.map((k) => `/api/v1/image/${encodeURIComponent(k)}?style=medium`);
-    const fullUrls = images.map((k) => `/api/v1/image/${encodeURIComponent(k)}?style=origin`);
-
-    let auditHtml = "";
-    try {
-      const au = await api(`/api/v1/audit?bill_id=${encodeURIComponent(id)}&limit=5`);
-      if (au.items && au.items.length){
-        auditHtml = `<div class="section-label">修改记录</div>
-          <table class="kv-table">${au.items.map((a) => `<tr>
-            <td>${esc(tsText(a.created_at))}</td>
-            <td>${actionTag(a.action)} · ${esc(auditSummary(a))}</td></tr>`).join("")}</table>`;
-      }
-    } catch (e) { /* 忽略 */ }
-
-    $("drawer").innerHTML = `
-      <h3>账单详情 <button class="close" id="drClose">×</button></h3>
-      <table class="kv-table">
-        <tr><td>时间</td><td>${esc(tsText(b.time || b.createtime))}</td></tr>
-        <tr><td>类型</td><td><span class="tagpill">${esc(typeLabel(Number(b.type)))}</span></td></tr>
-        <tr><td>金额</td><td style="font-size:18px;font-weight:680;color:${Number(b.type) === 1 ? "var(--income)" : "var(--expense)"}">${esc(money(b.money))}</td></tr>
-        <tr><td>分类</td><td>${esc(catNames[String(b.cateid)] || b.cateid)}</td></tr>
-        <tr><td>资产</td><td>${esc(assetNames[String(b.assetid)] || b.assetid)}</td></tr>
-        <tr><td>账本</td><td>${esc(bookNames[String(b.bookid)] || b.bookid)}</td></tr>
-        <tr><td>备注</td><td>${esc(b.remark || "—")}</td></tr>
-        <tr><td>标签</td><td>${tags.length ? tags.map((x) => `<span class="tagpill">${esc(x)}</span>`).join("") : "—"}</td></tr>
-        <tr><td>账单 ID</td><td>${esc(b.id)} <button class="linkbtn" id="drCopy">复制</button></td></tr>
-        <tr><td>原文字段</td><td><details><summary style="cursor:pointer;color:var(--brand)">展开</summary><pre style="white-space:pre-wrap;font-size:11.5px;margin:8px 0 0;background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--line)">${esc(JSON.stringify(b, null, 2))}</pre></details></td></tr>
-      </table>
-      ${images.length ? `<div class="section-label">凭证图片（${images.length} 张，点击看大图）</div>
-        <div class="imgs">${thumbUrls.map((u, i) => `<a data-full="${esc(fullUrls[i])}" title="点击查看大图"><img src="${esc(u)}" alt="凭证 ${i + 1}" loading="lazy" onerror="this.parentNode.classList.add('broken')"><i class="zh">⤢ 放大</i></a>`).join("")}</div>` : ""}
-      ${auditHtml}
-      <div class="section-label">操作</div>
-      <div style="display:flex;gap:9px;flex-wrap:wrap">
-        <button class="btn" id="drEdit">编辑这笔</button>
-        <button class="btn danger" id="drUndo">撤销上次修改</button>
-      </div>`;
-
-    $("drClose").onclick = closeDrawer;
-    $("drawer").querySelectorAll(".imgs a[data-full]").forEach((a, i) => {
-      a.onclick = () => openLightbox(a.dataset.full, `凭证 ${i + 1} / ${images.length}`);
-    });
-    $("drCopy").onclick = async () => {
-      try { await navigator.clipboard.writeText(String(b.id)); toast("已复制账单 ID", "ok"); }
-      catch (e) { toast("复制失败，请手动选择", "err"); }
-    };
-    $("drEdit").onclick = () => { if (offlineGuard()) return; closeDrawer(); openEdit(b); };
-    $("drUndo").onclick = () => { if (offlineGuard()) return; undoBill(b.id); };
-  } catch (e) {
-    $("drawer").innerHTML = `<h3>账单详情 <button class="close" id="drClose">×</button></h3>
-      <div class="warn">加载失败：${esc(e.message)}</div>`;
-    $("drClose").onclick = closeDrawer;
-  }
-}
-
-async function undoBill(id){
-  if (offlineGuard()) return;
-  await withBusy("undo," + id, () => _undoBillInner(id));
-}
-
-async function _undoBillInner(id){
-  let preview;
-  try { preview = await api(`/api/v1/bills/${encodeURIComponent(id)}/undo?dry_run=true`, { method: "POST" }); }
-  catch (e) { toast("无法撤销：" + e.message, "err"); return; }
-  const undoDiff = diffRowsHtml(preview.before, preview.after);
-  const ok = await confirmDialog(
-    "撤销这笔账单的上一次修改？",
-    undoDiff ? "会改回下面这些字段：" : "没有可回滚的差异。",
-    "确认撤销",
-    true,
-    undoDiff,
-  );
-  if (!ok) return;
-  try {
-    await api(`/api/v1/bills/${encodeURIComponent(id)}/undo`, { method: "POST" });
-    toast("已撤销", "ok");
-    closeDrawer();
-    await Promise.all([loadOverview(), loadBills(), loadTrend(), loadAudit(0)]);
-  } catch (e) { toast("撤销失败：" + e.message, "err"); }
-}
-
-/* ---------- 筛选 ---------- */
-function quickRange(kind){
-  const now = new Date();
-  const d = (x) => { const p = (n) => String(n).padStart(2, "0"); return `${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}`; };
-  let since = "", until = "";
-  if (kind === "today"){ since = d(now); until = d(now); }
-  else if (kind === "week"){ const day = (now.getDay() + 6) % 7; const monday = new Date(now); monday.setDate(now.getDate() - day); since = d(monday); until = d(now); }
-  else if (kind === "month"){ since = d(new Date(now.getFullYear(), now.getMonth(), 1)); until = d(now); }
-  else if (kind === "lastMonth"){ since = d(new Date(now.getFullYear(), now.getMonth() - 1, 1)); until = d(new Date(now.getFullYear(), now.getMonth(), 0)); }
-  else if (kind === "year"){ since = d(new Date(now.getFullYear(), 0, 1)); until = d(now); }
-  $("fSince").value = since;
-  $("fUntil").value = until;
-}
-function currentFilters(){
-  const f = {};
-  if ($("fSince").value) f.since = $("fSince").value;
-  if ($("fUntil").value) f.until = $("fUntil").value;
-  if ($("fBook").value) f.book_id = $("fBook").value;
-  if ($("fType").value !== "") f.type = $("fType").value;
-  if ($("fCate").value) f.cateid = $("fCate").value;
-  if ($("fAsset").value) f.assetid = $("fAsset").value;
-  if ($("fTag").value) f.tag = $("fTag").value;
-  if ($("fQ").value.trim()) f.q = $("fQ").value.trim();
-  if ($("fMin").value !== "") f.min_amount = $("fMin").value;
-  if ($("fMax").value !== "") f.max_amount = $("fMax").value;
-  return f;
-}
-function qs(obj){
-  const p = new URLSearchParams();
-  Object.entries(obj).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") p.set(k, v); });
-  return p.toString();
-}
-
-/* ---------- 渲染 ---------- */
-function fillSelect(el, items, valueKey, labelKey, allLabel){
-  el.innerHTML = `<option value="">${esc(allLabel)}</option>` + items.map((it) =>
-    `<option value="${esc(it[valueKey])}">${esc(it[labelKey])}</option>`).join("");
-}
-function applyMeta(meta){
-  state.meta = meta;
-  fillSelect($("fBook"), meta.books || [], "bookid", "name", "全部账本");
-  fillCateSelect();
-  fillSelect($("fAsset"), meta.assets || [], "id", "name", "全部资产");
-  restoreActiveBook();
-}
-
-/** 分类是按账本隔离的：切了账本只显示该账本的分类，避免选到别的账本的 ID。
- *  注意 bookid=-1 属于「日常账本」，不能当成「通用分类」带进其他账本。 */
-function fillCateSelect(){
-  const meta = state.meta || {};
-  const book = $("fBook") ? $("fBook").value : "";
-  let cats = meta.categories || [];
-  if (book){
-    cats = cats.filter((c) => c.bookid !== undefined && c.bookid !== null
-      && String(c.bookid) === String(book));
-  }
-  const current = $("fCate") ? $("fCate").value : "";
-  fillSelect($("fCate"), cats.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)),
-    "id", "name", "全部分类");
-  // 原来选中的分类如果不在新列表里就清空
-  if (current && ![...$("fCate").options].some((o) => o.value === current)) $("fCate").value = "";
-}
-
-/* ---------- 当前账本：切换后全局生效，并记住选择 ---------- */
-function restoreActiveBook(){
-  const saved = localStorage.getItem("qj-book");
-  if (saved !== null && $("fBook")){
-    const has = [...$("fBook").options].some((o) => o.value === saved);
-    if (has) $("fBook").value = saved;
-  }
-  renderBookChip();
-}
-
-function activeBook(){
-  const v = $("fBook") ? $("fBook").value : "";
-  if (!v) return null;
-  const books = (state.meta && state.meta.books) || [];
-  return books.find((b) => String(b.bookid) === String(v)) || { bookid: v, name: v };
-}
-
-function renderBookChip(){
-  const box = $("bookChip");
-  if (!box) return;
-  const b = activeBook();
-  box.style.display = b ? "inline-flex" : "none";
-  if (b) box.querySelector(".name").textContent = b.name;
-}
-
-function setActiveBook(v){
-  if (!$("fBook")) return;
-  $("fBook").value = v || "";
-  localStorage.setItem("qj-book", $("fBook").value);
-  renderBookChip();
-}
-
-function onBookChange(){
-  setActiveBook($("fBook").value);
-  fillCateSelect();   // 分类按账本隔离，切账本要重建下拉
-  state.offset = 0;
-  const label = activeBook();
-  toast(label ? `已切到「${label.name}」` : "已切回全部账本", "ok");
-  refreshAll().catch(() => toast("切换账本失败", "err"));
-}
-async function loadTags(){
-  try {
-    const r = await api("/api/v1/tags");
-    fillSelect($("fTag"), (r.items || []).map((x) => ({ tag: x.tag, label: `${x.tag} (${x.count})` })), "tag", "label", "全部标签");
-  } catch (e) { /* 忽略 */ }
-}
-
-function renderRows(){
-  const tbody = $("tbody");
-  const catNames = (state.meta && state.meta.category_names) || {};
-  const assetNames = (state.meta && state.meta.asset_names) || {};
-  const bookNames = {};
-  ((state.meta && state.meta.books) || []).forEach((b) => { bookNames[String(b.bookid)] = b.name; });
-  const nm = (map, id) => {
-    if (id === undefined || id === null || id === "") return "—";
-    return map[String(id)] ?? String(id);
-  };
-
-  if (!state.items.length){
-    tbody.innerHTML = "";
-    $("empty").style.display = "block";
-  } else {
-    $("empty").style.display = "none";
-    tbody.innerHTML = state.items.map((b) => {
-      const t = Number(b.type);
-      const cls = t === 0 ? "exp" : t === 1 ? "inc" : t === 2 ? "tf" : "ot";
-      const sign = t === 0 ? "-" : t === 1 ? "+" : "";
-      const extra = b.extra && typeof b.extra === "object" ? b.extra : {};
-      const tags = Array.isArray(extra.tags) ? extra.tags : [];
-      const imgN = Array.isArray(b.images) ? b.images.length : 0;
-      const picked = state.selected.has(String(b.id));
-      return `<tr data-id="${esc(b.id)}" class="${picked ? "picked" : ""}">
-        <td class="chk"><input type="checkbox" data-pick="${esc(b.id)}" ${picked ? "checked" : ""} aria-label="选择"></td>
-        <td data-label="时间">${esc(tsText(b.time || b.createtime))}</td>
-        <td data-label="类型">${esc(typeLabel(t))}</td>
-        <td data-label="金额" class="num ${cls}">${sign}${esc(money(b.money))}</td>
-        <td data-label="分类">${esc(nm(catNames, b.cateid))}</td>
-        <td data-label="资产">${esc(nm(assetNames, b.assetid))}</td>
-        <td data-label="备注" class="remark" title="${esc(b.remark || "")}">${imgN ? `<span class="imgbadge" title="有 ${imgN} 张凭证图片">📷${imgN}</span>` : ""}${esc(b.remark || "")}</td>
-        <td data-label="标签">${tags.map((x) => `<span class="tagpill">${esc(x)}</span>`).join("")}</td>
-        <td data-label="账本">${esc(nm(bookNames, b.bookid))}</td>
-        <td data-label="操作" style="text-align:right">
-          <button class="linkbtn" data-detail="${esc(b.id)}">详情</button>
-          <button class="linkbtn" data-edit="${esc(b.id)}">编辑</button>
-        </td>
-      </tr>`;
-    }).join("");
-
-    tbody.querySelectorAll("[data-edit]").forEach((btn) => {
-      btn.onclick = (ev) => { ev.stopPropagation(); if (offlineGuard()) return; const it = state.items.find((x) => String(x.id) === btn.dataset.edit); if (it) openEdit(it); };
-    });
-    tbody.querySelectorAll("[data-detail]").forEach((btn) => {
-      btn.onclick = (ev) => { ev.stopPropagation(); openDetail(btn.dataset.detail); };
-    });
-    tbody.querySelectorAll("[data-pick]").forEach((chk) => {
-      chk.onchange = () => {
-        const id = chk.dataset.pick;
-        if (chk.checked) state.selected.add(id); else state.selected.delete(id);
-        chk.closest("tr").classList.toggle("picked", chk.checked);
-        updateBatchBar();
-      };
-    });
-    tbody.querySelectorAll("tr").forEach((tr) => { tr.ondblclick = () => openDetail(tr.dataset.id); });
-  }
-
-  const from = state.total === 0 ? 0 : state.offset + 1;
-  const to = state.offset + state.items.length;
-  $("pagerInfo").textContent = `第 ${from}–${to} 条 / 共 ${state.total} 条`;
-  $("btnPrev").disabled = state.offset <= 0;
-  $("btnNext").disabled = to >= state.total;
-  $("cardCount").textContent = (state.meta && state.meta.cached_total) ?? state.total;
-  syncChkAll();
-}
-
-function syncChkAll(){
-  const boxes = [...document.querySelectorAll("[data-pick]")];
-  const all = boxes.length > 0 && boxes.every((b) => b.checked);
-  $("chkAll").checked = all;
-  $("chkAll").indeterminate = !all && boxes.some((b) => b.checked);
-}
-function updateBatchBar(){
-  const n = state.selected.size;
-  $("selCount").textContent = String(n);
-  $("batchBar").classList.toggle("show", n > 0);
-}
-
-function renderTrendInto(elId, items){
-  const box = $(elId);
-  if (!items || !items.length){ box.innerHTML = `<div class="empty" style="padding:24px">暂无数据</div>`; return; }
-  const max = Math.max(...items.map((x) => Math.max(x.expense || 0, x.income || 0)), 1);
-  box.innerHTML = items.map((x) => {
-    const h = Math.max(3, Math.round((x.expense / max) * 76));
-    const hi = Math.max(3, Math.round(((x.income || 0) / max) * 76));
-    return `<div class="col" title="${esc(x.month)} 支出 ${esc(money(x.expense))} / 收入 ${esc(money(x.income))}">
-      <div class="amt">${esc(x.expense ? money(x.expense) : "")}</div>
-      <div class="pair">
-        <div class="bar" style="height:${h}px"></div>
-        ${x.income ? `<div class="bar inc" style="height:${hi}px"></div>` : ""}
-      </div>
-      <div class="lbl">${esc((x.month || "").slice(5))}月</div>
-    </div>`;
-  }).join("");
-}
-
-/* ---------- 数据 ---------- */
-async function loadTrend(){
-  try {
-    // 趋势要跟着当前账本走，否则切了账本图表还是全部账本的
-    const b = activeBook();
-    const q = b ? "?months=6&book_id=" + encodeURIComponent(b.bookid) : "?months=6";
-    renderTrendInto("trend", (await api("/api/v1/stats/trend" + q)).items);
-  }
-  catch (e) { $("trend").innerHTML = `<div class="empty" style="padding:24px">趋势加载失败</div>`; }
-}
-async function loadSummary(){
-  try {
-    const r = await api("/api/v1/stats/filtered?" + qs(currentFilters()));
-    $("smCount").textContent = String(r.count ?? 0);
-    $("smExpense").textContent = money(r.expense);
-    $("smIncome").textContent = money(r.income);
-    const net = Number(r.net || 0);
-    $("smNet").textContent = (net >= 0 ? "+" : "-") + money(Math.abs(net));
-    $("smNet").style.color = net >= 0 ? "var(--income)" : "var(--expense)";
-  } catch (e) { $("smCount").textContent = "—"; }
-}
-async function loadBills(){
-  const params = Object.assign({ limit: state.limit, offset: state.offset, order: state.order }, currentFilters());
-  const r = await api("/api/v1/bills?" + qs(params));
-  state.items = r.items || [];
-  state.total = r.total || 0;
-  renderRows();
-  const p = Object.assign({}, params);
-  delete p.limit; delete p.offset; delete p.order;
-  p.format = $("fExportFmt") ? $("fExportFmt").value : "csv";
-  p.download = "true";
-  $("btnCsv").href = "/api/v1/export?" + qs(p);
-  await loadSummary();
-}
-/* ---------- 预算 ---------- */
-let _budgetBound = false;
-
-async function loadBudget(){
-  const box = $("budgetBody");
-  const sel = $("budgetMonth");
-  try {
-    // 月份列表只在第一次填充；切换走 onchange 直接重载
-    if (!_budgetBound){
-      _budgetBound = true;
-      sel.onchange = () => loadBudget();
-    }
-    if (!sel.dataset.filled){
-      const m = await api("/api/v1/budget/months");
-      const months = m.months || [];
-      const keep = sel.value;
-      if (months.length){
-        sel.innerHTML = months.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
-        const now = new Date();
-        const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-        if (keep && months.includes(keep)) sel.value = keep;
-        else if (months.includes(cur)) sel.value = cur;
-        else sel.value = months[months.length - 1];
-      } else {
-        sel.innerHTML = `<option value="">无预算月份</option>`;
-      }
-      sel.dataset.filled = "1";
-    }
-
-    const month = sel.value;
-    if (!month){
-      box.innerHTML = `<div class="empty" style="padding:40px">
-        <div>还没有预算数据</div>
-        <div class="panel-hint" style="margin-top:8px">
-          预算来自钱迹客户端。先在钱迹 App 里设置预算，
-          再用 CLI 导一次：<code>qianji import-local</code>（需要把客户端库挂进容器）
-        </div></div>`;
-      return;
-    }
-
-    const [y, m] = month.split("-");
-    const book = activeBook();
-    const q = new URLSearchParams({ year: y, month: String(Number(m)) });
-    if (book) q.set("book_id", book.bookid);
-    const d = await api("/api/v1/budget?" + q.toString());
-
-    if (!d.count){
-      box.innerHTML = `<div class="empty" style="padding:40px">${esc(d.hint || "这个月没有预算")}</div>`;
-      return;
-    }
-
-    const pct = d.total_used_pct;
-    const over = pct !== null && pct > 100;
-    const near = pct !== null && pct >= 80 && pct <= 100;
-    const color = over ? "var(--expense)" : (near ? "var(--patch)" : "var(--income)");
-
-    const rows = (d.items || []).map((i) => {
-      const ipct = i.used_pct;
-      const ic = ipct === null || ipct === undefined ? "var(--muted)"
-        : (ipct > 100 ? "var(--expense)" : (ipct >= 80 ? "var(--patch)" : "var(--income)"));
-      const statusCn = { ok: "正常", near: "接近上限", over: "已超支" }[i.status] || "";
-      // 账本名从 meta 里取，取不到才退回 ID
-      const books = (state.meta && state.meta.books) || [];
-      const bk = books.find((x) => String(x.bookid) === String(i.book_id));
-      const bookName = bk ? bk.name : String(i.book_id);
-      return `<tr>
-        <td data-label="账本">${esc(bookName)}</td>
-        <td data-label="预算" class="num">${esc(money(i.budget))}</td>
-        <td data-label="已用" class="num" style="color:${ic}">${i.used === undefined ? "—" : esc(money(i.used))}</td>
-        <td data-label="剩余" class="num" style="color:${i.remaining < 0 ? "var(--expense)" : "inherit"}">${i.remaining === undefined ? "—" : esc(money(i.remaining))}</td>
-        <td data-label="使用率">
-          <div class="budget-bar"><span style="width:${Math.min(ipct || 0, 100)}%;background:${ic}"></span></div>
-          <span style="font-size:11.5px;color:${ic}">${ipct === null || ipct === undefined ? "—" : ipct + "%"}</span>
-        </td>
-        <td data-label="状态">${esc(statusCn)}</td>
-      </tr>`;
-    }).join("");
-
-    box.innerHTML = `
-      <div class="cards" style="margin-bottom:16px">
-        <div class="stat"><div class="k">预算</div><div class="v" style="color:var(--brand)">${money(d.total_budget)}</div><div class="sub">${d.count} 项</div></div>
-        <div class="stat"><div class="k">已用</div><div class="v" style="color:${color}">${money(d.total_used)}</div><div class="sub">${pct === null ? "—" : pct + "%"}</div></div>
-        <div class="stat"><div class="k">剩余</div><div class="v" style="color:${d.total_remaining < 0 ? "var(--expense)" : "var(--income)"}">${money(d.total_remaining)}</div><div class="sub">${d.total_remaining < 0 ? "已超支" : "可用"}</div></div>
-      </div>
-      <div class="tablewrap"><table>
-        <thead><tr><th>账本</th><th>预算</th><th>已用</th><th>剩余</th><th>使用率</th><th>状态</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>`;
-  } catch (e) {
-    box.innerHTML = `<div class="empty" style="padding:40px">预算加载失败：${esc(e.message)}</div>`;
-  }
-}
-
-/** 本月支出与上月同期的对比，显示在统计卡副标题里。 */
-async function loadCompare(){
-  const now = new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  const since = `${now.getFullYear()}-${p(now.getMonth() + 1)}-01`;
-  const until = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-  const book = activeBook();
-  const q = new URLSearchParams({ since, until });
-  if (book) q.set("book_id", book.bookid);
-  try {
-    const c = await api("/api/v1/compare?" + q.toString());
-    const e = c.expense || {};
-    const el = $("cardExpenseSub");
-    if (!el) return;
-    let text = `${state.overview && state.overview.this_month ? state.overview.this_month.count || 0 : 0} 笔`;
-    if (e.pct !== null && e.pct !== undefined && e.previous > 0){
-      const arrow = e.diff > 0 ? "↑" : (e.diff < 0 ? "↓" : "→");
-      const color = e.diff > 0 ? "var(--expense)" : (e.diff < 0 ? "var(--income)" : "var(--muted)");
-      text += ` · 较上期 <span style="color:${color}">${arrow}${Math.abs(e.pct)}%</span>`;
-    } else if (e.previous === 0 && e.current > 0){
-      text += " · 上期无支出";
-    }
-    el.innerHTML = text;
-    el.title = `本期 ${e.current} / 上期 ${e.previous}（${c.previous_range.since} ~ ${c.previous_range.until}）`;
-  } catch (e) {
-    // 环比失败不影响主卡片
-  }
-}
-
-async function loadOverview(){
-  try {
-    // 顶部统计卡跟着当前账本走
-    const book = activeBook();
-    const url = book
-      ? "/api/v1/stats/overview?book_id=" + encodeURIComponent(book.bookid)
-      : "/api/v1/stats/overview";
-    const r = await api(url);
-    state.overview = r;
-    const m = r.this_month || {};
-    $("cardExpense").textContent = money(m.expense);
-    $("cardIncome").textContent = money(m.income);
-    const net = Number(m.net || 0);
-    $("cardNet").textContent = (net >= 0 ? "+" : "-") + money(Math.abs(net));
-    $("cardNet").style.color = net >= 0 ? "var(--income)" : "var(--expense)";
-    $("cardAssets").textContent = money(r.assets_total);
-    $("cardAssetsSub").textContent = r.debt_total
-      ? `负债 ${money(r.debt_total)} · 净资产 ${money(r.net_worth)}`
-      : "全部账户余额合计";
-    $("cardExpenseSub").textContent = `${m.count || 0} 笔`;
-    $("cardIncomeSub").textContent = `${(r.this_month && r.this_month.by_type_count && r.this_month.by_type_count.income) || 0} 笔`;
-    if (state.meta) state.meta.cached_total = r.cached_bills;
-    loadCompare();   // 环比单独拉，不阻塞主卡片
-    $("cardCount").textContent = r.cached_bills;
-    const syncTxt = r.last_sync_at ? tsText(r.last_sync_at) : "—";
-    $("syncInfo").textContent = `缓存 ${r.cached_bills} 条 · ${r.month}`;
-    $("footCached").textContent = r.cached_bills;
-    $("footSync").textContent = syncTxt;
-  } catch (e) {
-    $("syncInfo").textContent = "概览加载失败";
-    toast("概览加载失败：" + e.message, "err");
-  }
-}
-
-/* ---------- 分析页 ---------- */
-function daysAgoStr(n){
-  const d = new Date(); d.setDate(d.getDate() - n);
-  const p = (x) => String(x).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
-}
-function renderBarRows(el, items, opts){
-  const { valueKey, labelKey } = opts || {};
-  if (!items.length){ el.innerHTML = `<div class="empty" style="padding:20px">暂无数据</div>`; return; }
-  const max = Math.max(...items.map((i) => Math.abs(Number(i[valueKey || "amount"] || 0))), 1);
-  el.innerHTML = items.map((i) => {
-    const v = Number(i[valueKey || "amount"] || 0);
-    const pct = Math.max(2, (Math.abs(v) / max) * 100);
-    return `<div class="bar-row">
-      <div class="nm" title="${esc(i[labelKey || "name"])}">${esc(i[labelKey || "name"])}</div>
-      <div class="track"><div class="fill ${v < 0 ? "inc" : ""}" style="width:${pct.toFixed(1)}%"></div></div>
-      <div class="amt">${esc(money(Math.abs(v)))}</div>
-    </div>`;
-  }).join("");
-}
-
-async function loadAnalysis(){
-  // 分析页也跟随当前账本
-  const bk = activeBook();
-  const bq = bk ? "book_id=" + encodeURIComponent(bk.bookid) : "";
-  const withBook = (path) => {
-    if (!bq) return path;
-    return path + (path.includes("?") ? "&" : "?") + bq;
-  };
-
-  try {
-    const ins = await api(withBook("/api/v1/stats/insights"));
-    $("inStreak").textContent = `${ins.streak_days} 天`;
-    $("inDaily").textContent = money(ins.month_daily_avg);
-    const mom = ins.mom_change_pct;
-    const momEl = $("inMom");
-    if (mom === null || mom === undefined){ momEl.textContent = "—"; momEl.style.color = ""; }
-    else {
-      momEl.textContent = (mom > 0 ? "+" : "") + mom + "%";
-      momEl.style.color = mom > 0 ? "var(--expense)" : "var(--income)";
-    }
-    $("inBiggest").textContent = ins.biggest_month_expense ? money(ins.biggest_month_expense.money) : "—";
-    $("inBiggestSub").textContent = ins.biggest_month_expense ? (ins.biggest_month_expense.remark || "") : "";
-    $("inDays").textContent = `${ins.record_days} 天`;
-
-    if (ins.anomalies && ins.anomalies.length){
-      $("anomalyPanel").style.display = "block";
-      $("anomalyBox").innerHTML = ins.anomalies.map((a) => `<div class="row">
-        <span>${esc(tsText(a.time))} · ${esc(a.remark || "无备注")}</span>
-        <span><b style="color:var(--expense)">${esc(money(a.money))}</b> <span class="panel-hint">月均 ${esc(a.ratio)}×</span></span>
-      </div>`).join("");
-    } else {
-      $("anomalyPanel").style.display = "none";
-    }
-  } catch (e) { toast("洞察加载失败：" + e.message, "err"); }
-
-  try {
-    const since = daysAgoStr(89);
-    $("catRangeHint").textContent = `近 90 天`;
-    const r = await api(withBook(`/api/v1/stats/by-category?since=${since}`));
-    const items = (r.items || []).filter((x) => Number(x.amount) > 0).slice(0, 10);
-    renderBarRows($("catBars"), items, { valueKey: "amount", labelKey: "name" });
-  } catch (e) { $("catBars").innerHTML = `<div class="empty" style="padding:20px">分类加载失败</div>`; }
-
-  try {
-    const assets = (await api("/api/v1/assets")).items || [];
-    const items = assets.map((a) => ({ name: a.name, amount: Number(a.money || 0) }))
-      .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 10);
-    renderBarRows($("assetBars"), items, { valueKey: "amount", labelKey: "name" });
-  } catch (e) { $("assetBars").innerHTML = `<div class="empty" style="padding:20px">资产加载失败</div>`; }
-
-  try {
-    const items = (await api(withBook("/api/v1/stats/weekday"))).items || [];
-    const max = Math.max(...items.map((x) => x.expense || 0), 1);
-    $("weekBars").innerHTML = items.map((x) => `<div class="col" title="${esc(x.name)} ${esc(money(x.expense))}">
-      <div class="bar" style="height:${Math.max(2, Math.round((x.expense / max) * 84))}px"></div>
-      <div class="lbl">${esc(x.name)}</div>
-    </div>`).join("");
-  } catch (e) { $("weekBars").innerHTML = `<div class="empty" style="padding:20px">加载失败</div>`; }
-
-  try { renderTrendInto("trend2", (await api(withBook("/api/v1/stats/trend?months=12"))).items); }
-  catch (e) { $("trend2").innerHTML = `<div class="empty" style="padding:20px">加载失败</div>`; }
-
-  state.analysisLoaded = true;
-}
-
-/* ---------- 操作历史 ---------- */
-async function loadAudit(offset){
-  state.auditOffset = offset;
-  const limit = 30;
-  try {
-    const r = await api(`/api/v1/audit?limit=${limit}&offset=${offset}`);
-    state.auditTotal = r.total || 0;
-    $("navAuditCount").textContent = r.total ? String(r.total) : "";
-    const body = $("auditBody");
-    if (!r.items || !r.items.length){
-      body.innerHTML = "";
-      $("auditEmpty").style.display = "block";
-    } else {
-      $("auditEmpty").style.display = "none";
-      body.innerHTML = r.items.map((a) => `<tr>
-        <td data-label="时间">${esc(tsText(a.created_at))}</td>
-        <td data-label="动作">${actionTag(a.action)}</td>
-        <td data-label="账单 ID">${esc(a.bill_id)}</td>
-        <td data-label="变化" style="white-space:normal">${esc(auditSummary(a))}</td>
-        <td data-label="操作" style="text-align:right">
-          <button class="linkbtn" data-audit-view="${esc(a.bill_id)}">查看</button>
-        </td>
-      </tr>`).join("");
-      body.querySelectorAll("[data-audit-view]").forEach((btn) => {
-        btn.onclick = () => openDetail(btn.dataset.auditView);
-      });
-    }
-    const from = state.auditTotal === 0 ? 0 : offset + 1;
-    const to = offset + (r.items ? r.items.length : 0);
-    $("auditPagerInfo").textContent = `第 ${from}–${to} 条 / 共 ${state.auditTotal} 条`;
-    $("auditPrev").disabled = offset <= 0;
-    $("auditNext").disabled = to >= state.auditTotal;
-  } catch (e) {
-    toast("历史加载失败：" + e.message, "err");
-  }
-}
-$("auditPrev").onclick = () => loadAudit(Math.max(0, state.auditOffset - 30));
-$("auditNext").onclick = () => loadAudit(state.auditOffset + 30);
-
-/* ---------- 启动 ---------- */
-function updateAccount(health){
-  const box = $("acctBox");
-  if (!box) return;
-  box.style.display = "flex";
-  const email = (health && health.email) || "";
-  $("acctName").textContent = email || "未登录";
-  $("acctSub").textContent = health && health.logged_in ? "已登录 · 点击右上角可退出" : "点击登录";
-  $("acctAv").textContent = (email ? email[0].toUpperCase() : "·");
-}
-
-async function refreshAll(){
-  await Promise.all([
-    loadOverview(),
-    loadTrend(),
-    loadBills().catch((e) => toast("账单加载失败：" + e.message, "err")),
-    loadAudit(0).catch(() => {}),
-  ]);
-}
-
-async function startApp(){
-  if (window.innerWidth < 720){ state.limit = 20; const ps = $("pageSize"); if (ps) ps.value = "20"; }
-  try { applyMeta(await api("/api/v1/meta")); }
-  catch (e) { toast("元数据加载失败：" + e.message, "err"); }
-  await loadTags();
-  quickRange("month");
-  await refreshAll();
-  renderOfflineBanner();
-}
-
-/* ---------- 离线（只读）模式 ---------- */
-function enterOffline(){
-  state.offline = true;
-  hideAuth();
-  startApp().catch((e) => toast("加载失败：" + e.message, "err"));
-}
-
-function renderOfflineBanner(){
-  const old = $("offlineBar");
-  if (old) old.remove();
-  if (!state.offline) return;
-  const bar = document.createElement("div");
-  bar.id = "offlineBar";
-  bar.className = "offlinebar";
-  bar.innerHTML = '<b>离线浏览</b>：显示的是本机客户端上次同步的快照，没有连接钱迹账号，'
-    + "修改与同步已禁用。<button class='btn ghost' id='obLogin'>登录账号</button>";
-  const main = document.querySelector(".content");
-  if (main) main.insertBefore(bar, main.firstChild);
-  const btn = $("obLogin");
-  if (btn) btn.onclick = () => { state.offline = false; showAuth({ needLogin: true, offlineReady: true }); };
-}
-
-function offlineGuard(){
-  if (state.offline){ toast("离线浏览模式不能修改，请先登录账号", "err"); return true; }
-  return false;
-}
-
-async function boot(){
-  // 1) 先看服务状态：需要密钥 / 需要登录 / 已就绪
-  let health = null;
-  try {
-    health = await api("/api/v1/health");
-  } catch (e) {
-    if (e.status === 401){
-      // 存过密钥但 Cookie 丢了（比如清了浏览器数据），重新换一次
-      if (localStorage.getItem("qj-apikey")){
-        try { await api("/api/v1/auth/session", { method: "POST" }); health = await api("/api/v1/health"); }
-        catch (e2) { showAuth({ needKey: true }); return; }
-      } else {
-        showAuth({ needKey: true });
-        return;
-      }
-    } else {
-      showAuth({ needLogin: true, err: "无法连接服务：" + e.message });
-      return;
-    }
-  }
-  updateAccount(health);
-
-  if (!health.logged_in){
-    showAuth({ needLogin: true, offlineReady: Boolean(health.offline_ready) });
-    return;
-  }
-
-  hideAuth();
-  await startApp();
-}
-
-boot();
-
-/* ---------- 编辑 ---------- */
-/* ---------- 新增账单 ---------- */
-function openAdd(){
-  if (offlineGuard()) return;
-  const meta = state.meta || {};
-  const book = activeBook();
-  const bookId = book ? book.bookid : -1;
-  // 分类必须属于目标账本
-  const cats = (meta.categories || []).filter((c) => String(c.bookid) === String(bookId) && Number(c.type) === 0);
-  const assets = meta.assets || [];
-  if (!cats.length){ toast("当前账本没有可用分类，先切到有数据的账本", "err"); return; }
-  if (!assets.length){ toast("没有可用资产", "err"); return; }
-
-  openModal(`
-    <h3>记一笔</h3>
-    <div class="grid2">
-      <div class="field"><label for="aMoney">金额</label><input id="aMoney" type="number" step="0.01" placeholder="0.00" autofocus></div>
-      <div class="field"><label for="aType">类型</label><select id="aType">
-        ${[0,1,2,3].map((t) => `<option value="${t}">${esc(typeLabel(t))}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="aTime">时间</label><input id="aTime" type="datetime-local" value="${esc(tsToLocalInput(Math.floor(Date.now()/1000)))}"></div>
-      <div class="field"><label for="aCate">分类</label><select id="aCate">
-        ${cats.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="aAsset">资产</label><select id="aAsset">
-        ${assets.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="aTags">标签（英文逗号分隔）</label><input id="aTags" placeholder="可选"></div>
-      <div class="field full"><label for="aRemark">备注</label><input id="aRemark" placeholder="可选"></div>
-    </div>
-    <div class="hint">账本：${esc(book ? book.name : "日常账本")}　分类只列出该账本的，避免记到别的账本去。</div>
-    <div class="actions">
-      <button class="btn" id="aCancel">取消</button>
-      <button class="btn primary" id="aSave">保存</button>
-    </div>`);
-
-  $("aCancel").onclick = closeModal;
-  $("mask").onclick = closeModal;
-  $("aType").onchange = () => {
-    const t = Number($("aType").value);
-    const list = (meta.categories || []).filter((c) => String(c.bookid) === String(bookId) && Number(c.type) === t);
-    // 新增表单不要「全部分类」这种空选项
-    $("aCate").innerHTML = list.length
-      ? list.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")
-      : `<option value="">（该类型下没有分类）</option>`;
-  };
-  $("aMoney").onkeydown = (e) => { if (e.key === "Enter") $("aSave").click(); };
-  $("aSave").onclick = () => saveNew(bookId);
-}
-
-async function saveNew(bookId){
-  // 连点保护：第一次点击后立刻置位，后续点击直接忽略
-  if (state._savingNew) return;
-  state._savingNew = true;
-  try {
-    await _saveNewInner(bookId);
-  } finally {
-    state._savingNew = false;
-  }
-}
-
-async function _saveNewInner(bookId){
-  const amount = Number($("aMoney").value);
-  if (!Number.isFinite(amount) || amount <= 0){ toast("金额要大于 0", "err"); return; }
-  if (!$("aCate").value){ toast("请选择分类", "err"); return; }
-
-  const body = {
-    money: amount,
-    cateid: Number($("aCate").value),
-    assetid: Number($("aAsset").value),
-    type: Number($("aType").value),
-    book_id: Number(bookId),
-    remark: $("aRemark").value.trim(),
-  };
-  if ($("aTime").value){
-    body.bill_time = Math.floor(new Date($("aTime").value).getTime() / 1000);
-  }
-  const tags = $("aTags").value.split(",").map((s) => s.trim()).filter(Boolean);
-  if (tags.length) body.tags = tags;
-
-  // 先 dry-run 让用户确认，和修改流程保持一致
-  let preview;
-  const saveBtn = $("aSave");
-  const restore = () => { if (saveBtn){ saveBtn.disabled = false; saveBtn.textContent = "保存"; } };
-  if (saveBtn){ saveBtn.disabled = true; saveBtn.textContent = "校验中…"; }
-  try { preview = await api("/api/v1/bills?dry_run=true", { method: "POST", body: JSON.stringify(body) }); }
-  catch (e) { restore(); toast("预览失败：" + e.message, "err"); return; }
-  const w = preview.would_create || {};
-  const rows = [
-    ["金额", money(w.money)],
-    ["类型", typeLabel(w.type)],
-    ["时间", tsText(w.time)],
-    ["分类", ($("aCate").selectedOptions[0] || {}).text || w.cateid],
-    ["资产", ($("aAsset").selectedOptions[0] || {}).text || w.assetid],
-    ["备注", w.remark || "—"],
-  ].map(([k, v]) => `<div><span class="k">${esc(k)}</span>　<span class="n">${esc(v)}</span></div>`).join("");
-
-  const ok = await confirmDialog("确认新增这笔账单？", "", "确认保存", false, `<div class="diffbox">${rows}</div>`);
-  if (!ok) { restore(); return; }
-
-  // 提交期间禁用按钮，避免连点创建出多条
-  if (saveBtn){ saveBtn.disabled = true; saveBtn.textContent = "保存中…"; }
-  try {
-    const r = await api("/api/v1/bills", { method: "POST", body: JSON.stringify(body) });
-    closeModal();
-    toast(`已新增 ${r.id}`, "ok");
-    await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
-  } catch (e) { restore(); toast("新增失败：" + e.message, "err"); }
-}
-
-function openEdit(bill){
-  const meta = state.meta || {};
-  const cats = (meta.categories || []).filter((c) => Number(c.type) === Number(bill.type) || Number(bill.type) > 1);
-  const extra = bill.extra && typeof bill.extra === "object" ? bill.extra : {};
-  const tags = Array.isArray(extra.tags) ? extra.tags.join(", ") : "";
-
-  openModal(`
-    <h3>编辑账单</h3>
-    <div class="grid2">
-      <div class="field"><label for="eMoney">金额</label><input id="eMoney" type="number" step="0.01" value="${esc(bill.money)}"></div>
-      <div class="field"><label for="eType">类型</label><select id="eType">
-        ${[0,1,2,3].map((t) => `<option value="${t}" ${Number(bill.type)===t?"selected":""}>${esc(typeLabel(t))}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="eTime">时间</label><input id="eTime" type="datetime-local" value="${esc(tsToLocalInput(bill.time || bill.createtime))}"></div>
-      <div class="field"><label for="eCate">分类</label><select id="eCate">
-        ${cats.map((c) => `<option value="${esc(c.id)}" ${String(bill.cateid)===String(c.id)?"selected":""}>${esc(c.name)}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="eAsset">资产</label><select id="eAsset">
-        ${(meta.assets || []).map((a) => `<option value="${esc(a.id)}" ${String(bill.assetid)===String(a.id)?"selected":""}>${esc(a.name)}</option>`).join("")}
-      </select></div>
-      <div class="field"><label for="eBook">账本</label><select id="eBook">
-        ${(meta.books || []).map((b) => `<option value="${esc(b.bookid)}" ${String(bill.bookid)===String(b.bookid)?"selected":""}>${esc(b.name)}</option>`).join("")}
-      </select></div>
-      <div class="field full"><label for="eRemark">备注</label><input id="eRemark" value="${esc(bill.remark || "")}"></div>
-      <div class="field full"><label for="eTags">标签（英文逗号分隔，留空即清空）</label><input id="eTags" value="${esc(tags)}"></div>
-    </div>
-    <div class="hint">账单 ID：${esc(bill.id)}
-只提交你实际改动过的字段，点保存后会先预览差异再确认。</div>
-    <div class="actions">
-      <button class="btn" id="eCancel">取消</button>
-      <button class="btn primary" id="eSave">保存修改</button>
-    </div>`);
-
-  $("eCancel").onclick = closeModal;
-  $("mask").onclick = closeModal;
-  $("eSave").onclick = () => saveEdit(bill);
-}
-
-function buildPatch(bill){
-  const patch = {};
-  const moneyVal = Number($("eMoney").value);
-  if (Number.isFinite(moneyVal) && moneyVal !== Number(bill.money)) patch.money = moneyVal;
-  const typeVal = Number($("eType").value);
-  if (typeVal !== Number(bill.type)) patch.type = typeVal;
-  if ($("eCate").value && String($("eCate").value) !== String(bill.cateid)) patch.cateid = Number($("eCate").value);
-  if ($("eAsset").value && String($("eAsset").value) !== String(bill.assetid)) patch.assetid = Number($("eAsset").value);
-  if ($("eBook").value && String($("eBook").value) !== String(bill.bookid)) patch.book_id = Number($("eBook").value);
-  const remarkVal = $("eRemark").value;
-  if (remarkVal !== (bill.remark || "")) patch.remark = remarkVal;
-  const timeVal = $("eTime").value;
-  if (timeVal){
-    const newTs = Math.floor(new Date(timeVal).getTime() / 1000);
-    const oldTs = Number(bill.time);
-    // 输入框只到分钟，秒会被截断；不按分钟粒度比较的话，
-    // 只改备注也会顺带把时间改掉最多 59 秒
-    if (!Number.isFinite(oldTs) || Math.abs(newTs - oldTs) >= 60) patch.bill_time = newTs;
-  }
-  const extra = bill.extra && typeof bill.extra === "object" ? bill.extra : {};
-  const oldTags = Array.isArray(extra.tags) ? extra.tags.map(String) : [];
-  const newTags = $("eTags").value.split(",").map((s) => s.trim()).filter(Boolean);
-  if (JSON.stringify(oldTags) !== JSON.stringify(newTags)) patch.tags = newTags;
-  return patch;
-}
-
-/** 写操作的连点保护：同名操作在完成前不再进入。 */
-const _busy = new Set();
-async function withBusy(name, fn){
-  if (_busy.has(name)) return;
-  _busy.add(name);
-  try { return await fn(); }
-  finally { _busy.delete(name); }
-}
-
-async function saveEdit(bill){
-  if (offlineGuard()) return;
-  await withBusy("edit," + bill.id, () => _saveEditInner(bill));
-}
-
-async function _saveEditInner(bill){
-  const patch = buildPatch(bill);
-  if (!Object.keys(patch).length){ closeModal(); toast("没有改动"); return; }
-
-  let preview;
-  try {
-    preview = await api(`/api/v1/bills/${encodeURIComponent(bill.id)}?dry_run=true`, {
-      method: "PATCH", body: JSON.stringify(patch),
-    });
-  } catch (e) { toast("预览失败：" + e.message, "err"); return; }
-
-  const diffHtml = diffRowsHtml(preview.before, preview.after);
-  const ok = await confirmDialog(
-    "确认修改这笔账单？",
-    diffHtml ? "" : "（没有字段发生变化）",
-    "确认保存",
-    false,
-    diffHtml,
-  );
-  if (!ok) return;
-
-  try {
-    const r = await api(`/api/v1/bills/${encodeURIComponent(bill.id)}`, { method: "PATCH", body: JSON.stringify(patch) });
-    closeModal();
-    toast("修改成功", "ok");
-    if (r && r.after){
-      const idx = state.items.findIndex((x) => String(x.id) === String(bill.id));
-      if (idx >= 0) state.items[idx] = r.after;
-      renderRows();
-    }
-    await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
-  } catch (e) { toast("修改失败：" + e.message, "err"); }
-}
-
-/* ---------- 批量 ---------- */
-function bulkDialog(kind){
-  if (offlineGuard()) return;
-  const ids = [...state.selected];
-  if (!ids.length){ toast("先勾选账单"); return; }
-  const meta = state.meta || {};
-  const label = { cate: "分类", tag: "标签", asset: "资产", book: "账本" }[kind];
-  let fieldHtml = "";
-  if (kind === "cate"){
-    fieldHtml = `<div class="field"><label for="bulkVal">选择分类</label><select id="bulkVal">
-      ${(meta.categories || []).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}（${esc(c.type === 1 ? "收入" : "支出")}）</option>`).join("")}
-    </select></div>`;
-  } else if (kind === "asset"){
-    fieldHtml = `<div class="field"><label for="bulkVal">选择资产</label><select id="bulkVal">
-      ${(meta.assets || []).map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
-    </select></div>`;
-  } else if (kind === "book"){
-    fieldHtml = `<div class="field"><label for="bulkVal">选择账本</label><select id="bulkVal">
-      ${(meta.books || []).map((b) => `<option value="${esc(b.bookid)}">${esc(b.name)}</option>`).join("")}
-    </select></div>`;
-  } else {
-    fieldHtml = `<div class="field"><label for="bulkVal">标签（英文逗号分隔，会覆盖原标签）</label><input id="bulkVal" placeholder="例如：报销,出差"></div>`;
-  }
-
-  openModal(`
-    <h3>批量改${esc(label)}（${ids.length} 条）</h3>
-    ${fieldHtml}
-    <div class="hint">会先做一次预览，确认后才会提交到钱迹服务器。</div>
-    <div class="actions">
-      <button class="btn" id="bulkCancel">取消</button>
-      <button class="btn primary" id="bulkOk">预览并提交</button>
-    </div>`);
-
-  $("bulkCancel").onclick = closeModal;
-  $("mask").onclick = closeModal;
-  $("bulkOk").onclick = async () => {
-    const raw = $("bulkVal").value;
-    let patch;
-    if (kind === "tag"){
-      const tags = raw.split(",").map((s) => s.trim()).filter(Boolean);
-      if (!tags.length){ toast("标签不能为空", "err"); return; }
-      patch = { tags };
-    } else if (kind === "cate") patch = { cateid: Number(raw) };
-    else if (kind === "asset") patch = { assetid: Number(raw) };
-    else patch = { book_id: Number(raw) };
-
-    // 连点保护：批量改的是多条，重复提交代价更大
-    await withBusy("bulk", async () => {
-      const btn = $("bulkOk");
-      if (btn){ btn.disabled = true; btn.textContent = "处理中…"; }
-      try {
-        const prev = await api("/api/v1/bills/batch?dry_run=true", { method: "POST", body: JSON.stringify({ ids, patch }) });
-        const ok = await confirmDialog(
-          `确认批量修改 ${prev.matched} 条账单？`,
-          `将把 ${label} 改为目标值。${prev.missing && prev.missing.length ? `\n有 ${prev.missing.length} 条本地找不到，会跳过。` : ""}`,
-          "确认提交",
-        );
-        if (!ok) return;
-        const r = await api("/api/v1/bills/batch", { method: "POST", body: JSON.stringify({ ids, patch }) });
-        closeModal();
-        state.selected.clear();
-        updateBatchBar();
-        toast(`已修改 ${r.updated} 条`, "ok");
-        await Promise.all([loadBills(), loadOverview(), loadTrend(), loadAudit(0)]);
-      } catch (e) {
-        toast("批量修改失败：" + e.message, "err");
-        if (btn){ btn.disabled = false; btn.textContent = "预览并提交"; }
-      }
-    });
-  };
-}
-$("btnBulkCate").onclick = () => bulkDialog("cate");
-$("btnBulkTag").onclick = () => bulkDialog("tag");
-$("btnBulkAsset").onclick = () => bulkDialog("asset");
-$("btnBulkBook").onclick = () => bulkDialog("book");
-$("btnBulkClear").onclick = () => { state.selected.clear(); renderRows(); updateBatchBar(); };
-
-/* ---------- 事件 ---------- */
-$("chkAll").onchange = (e) => {
-  const on = e.target.checked;
-  document.querySelectorAll("[data-pick]").forEach((chk) => {
-    chk.checked = on;
-    const id = chk.dataset.pick;
-    if (on) state.selected.add(id); else state.selected.delete(id);
-    chk.closest("tr").classList.toggle("picked", on);
-  });
-  updateBatchBar();
-};
-
-$("quick").addEventListener("click", (ev) => {
-  const btn = ev.target.closest(".chip");
-  if (!btn) return;
-  $("quick").querySelectorAll(".chip").forEach((c) => c.classList.remove("on"));
-  btn.classList.add("on");
-  quickRange(btn.getAttribute("data-range"));
-  state.offset = 0;
-  loadBills().catch((e) => toast("账单加载失败：" + e.message, "err"));
-});
-
-const reload = () => { state.offset = 0; loadBills().catch((e) => toast("加载失败：" + e.message, "err")); };
-["fSince","fUntil","fType","fCate","fAsset","fTag","fMin","fMax"].forEach((id) => $(id).addEventListener("change", reload));
-// 账本切换是「全局上下文」变化：除了重载列表，还要刷新统计与趋势，并记住选择
-$("fBook").addEventListener("change", onBookChange);
-$("bookChipClear").onclick = () => { $("fBook").value = ""; onBookChange(); };
-let qTimer = null;
-$("fQ").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(reload, 320); });
-
-$("btnReset").onclick = () => {
-  ["fBook","fType","fCate","fAsset","fTag","fQ","fMin","fMax"].forEach((id) => { $(id).value = ""; });
-  setActiveBook("");
-  $("quick").querySelectorAll(".chip").forEach((c) => c.classList.remove("on"));
-  const first = $("quick").querySelector('[data-range="month"]');
-  if (first) first.classList.add("on");
-  quickRange("month");
-  state.offset = 0;
-  loadBills().catch((e) => toast("加载失败：" + e.message, "err"));
-};
-
-$("btnPrev").onclick = () => { state.offset = Math.max(0, state.offset - state.limit); loadBills().catch(() => toast("翻页失败", "err")); };
-$("btnNext").onclick = () => { state.offset += state.limit; loadBills().catch(() => toast("翻页失败", "err")); };
-$("pageSize").onchange = (e) => { state.limit = Number(e.target.value); state.offset = 0; loadBills().catch(() => toast("加载失败", "err")); };
-$("fExportFmt").onchange = () => { loadBills().catch(() => {}); };
-
-$("thTime").onclick = () => { state.order = state.order === "time_desc" ? "time_asc" : "time_desc"; state.offset = 0; loadBills().catch(() => toast("排序失败", "err")); };
-$("thAmount").onclick = () => { state.order = state.order === "amount_desc" ? "amount_asc" : "amount_desc"; state.offset = 0; loadBills().catch(() => toast("排序失败", "err")); };
-
-$("btnRefresh").onclick = async () => {
-  $("btnRefresh").disabled = true;
-  try {
-    await Promise.all([loadOverview(), loadBills(), loadTrend()]);
-    if (state.page === "analysis") await loadAnalysis();
-    if (state.page === "history") await loadAudit(state.auditOffset);
-    toast("已刷新", "ok");
-  } catch (e) { toast("刷新失败：" + e.message, "err"); }
-  finally { $("btnRefresh").disabled = false; }
-};
-
-$("btnAdd").onclick = openAdd;
-
-$("btnSync").onclick = async () => {
-  if (offlineGuard()) return;
-  $("btnSync").disabled = true; $("btnSync").textContent = "同步中…";
-  try {
-    const r = await api("/api/v1/sync", { method: "POST" });
-    toast(`同步完成：${r.pages} 页 / 变更 ${r.changed} / 删除 ${r.deleted}`, "ok");
-    await Promise.all([loadOverview(), loadBills(), loadTrend()]);
-  } catch (e) { toast("同步失败：" + e.message, "err"); }
-  finally { $("btnSync").disabled = false; $("btnSync").textContent = "同步最新"; }
-};
-</script>
+<script src="/assets/charts.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/ai.js"></script>
 </body>
 </html>
-
-
-
