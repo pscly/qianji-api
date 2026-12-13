@@ -260,6 +260,10 @@
     if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
     if (!silent) renderView(view);
     else renderView(view, true);
+    if (view === 'ai' && window.AI) {
+      // 回到 AI 页：清掉未读点
+      try { window.AI.open(); } catch (e) { /* noop */ }
+    }
   }
 
   const renderers = {

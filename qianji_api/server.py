@@ -110,7 +110,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.6.4",
+    version="4.6.5",
     lifespan=lifespan,
 )
 

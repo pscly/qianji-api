@@ -3687,3 +3687,44 @@ svg.chart-svg-donut circle.chart-arc.is-hot {
 .card.hero .hero-axis { margin-top: 8px; }
 /* 支出构成卡：读数行不要挤压环形图 */
 .card:has(> .donut-wrap) > .card-head > .chart-readout { margin-top: 2px; }
+
+/* ---------- AI 多会话：容器、侧栏状态点、历史列表小徽标 ---------- */
+.chat-stream { display: flex; flex-direction: column; gap: var(--s-4); min-height: 100%; }
+.chat-stream[hidden] { display: none !important; }
+
+/* 侧栏 AI 图标的状态点：生成中脉冲 / 完成未读常亮 */
+.nav-dot.is-run {
+  background: var(--warn);
+  box-shadow: 0 0 8px var(--warn);
+  animation: aiDotPulse 1.1s ease-in-out infinite;
+}
+.nav-dot.is-done {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  animation: none;
+}
+.nav-item.is-running svg { animation: aiNavBreath 2.4s ease-in-out infinite; }
+@keyframes aiDotPulse {
+  0%, 100% { transform: scale(0.85); opacity: 0.6; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+@keyframes aiNavBreath {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+
+/* 历史列表：正在生成 / 有新回复 */
+.history-item .h-run,
+.history-item .h-new {
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.history-item .h-run { background: var(--warn); animation: aiDotPulse 1.1s ease-in-out infinite; }
+.history-item .h-new { background: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-dot.is-run, .history-item .h-run, .nav-item.is-running svg { animation: none; }
+}
