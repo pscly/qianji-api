@@ -188,8 +188,16 @@ function ok(cond, name, extra) {
   ok((await page.locator("#aiQuickAsks .ask-chip").count()) >= 4, "快捷提问已渲染");
   const aiStatus = await page.locator("#aiStatus").innerText();
   ok(/已连接|未启用|失败/.test(aiStatus), "AI 状态文案正常", aiStatus);
-  const balance = (await page.locator("#aiBalance").innerText()).trim();
-  ok(balance !== "—" || /失败/.test(await page.locator("#aiUsageAt").innerText()), "额度卡展示余额或失败原因", balance);
+  ok((await page.locator("#aiHistoryList").innerText()).length > 0, "侧栏历史对话已渲染");
+  ok((await page.locator("#aiUsageAt").count()) === 0, "不再展示中转站额度卡");
+  const historyCount = await page.locator("#aiHistoryList .history-item").count();
+  ok(historyCount > 0, "历史对话有记录", "items=" + historyCount);
+  if (historyCount > 0) {
+    await page.locator("#aiHistoryList .history-item").first().click();
+    await page.waitForTimeout(1200);
+    const loaded = await page.locator("#aiMessages .msg").count();
+    ok(loaded > 0, "点历史记录能载入对话", "msgs=" + loaded);
+  }
   ok((await page.locator("#aiKnow").innerText()).length > 10, "知识库摘要已渲染");
 
   // 模型记忆：切到 V4 Pro → 服务端记住 → 刷新后仍是它 → 还原成 V4.1 Flash

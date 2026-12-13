@@ -487,6 +487,7 @@ items = requests.get(<span class="s">f"{BASE}/api/v1/bills"</span>,
       <table>
         <thead><tr><th>版本</th><th>要点</th></tr></thead>
         <tbody>
+          <tr><td><code>v4.5.7</code></td><td>AI 侧栏把「中转站额度」换成<b>历史对话</b>：直接列出最近 6 个会话，点一下就能接着聊；「查看全部」打开完整列表（可删）；概览 AI 入口卡改展示当前模型与知识库规模。</td></tr>
           <tr><td><code>v4.5.6</code></td><td>图表热区覆盖整块画布（含坐标轴标签与图表角落），悬停任意位置都能吸附到最近的数据点并显示 tooltip。</td></tr>
           <tr><td><code>v4.5.5</code></td><td>图表交互增强：环形图中心/空白区域也能出「本月合计」，不再有死区；桌面点击图表可固定 tooltip（带高亮描边与「已固定」提示），点图表外取消；趋势/环形/预算节奏点击可直接下钻到对应月份、分类或单日的账单列表；星期图点击固定高亮。</td></tr>
           <tr><td><code>v4.5.4</code></td><td>修手机侧栏：打开抽屉时遮罩把整块（包括侧栏）糊住——根因 <code>.shell</code> 的 <code>z-index:1</code> 建了层叠上下文，侧栏 z-index 80 也被压在遮罩 79 下；改为窄屏 <code>z-index:auto</code>。同时补：打开时锁背景滚动、点外部/ Esc 关闭且不误触下层、<code>aria-expanded</code> 同步、100dvh + 安全区；修 Esc 空按导致抽屉 <code>innerHTML of null</code> 报错。</td></tr>

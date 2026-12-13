@@ -27,7 +27,7 @@
     '最近三个月支出趋势怎么样，哪个月最费钱',
     '帮我找出这个月的异常支出',
     '预算还剩多少，哪里快超了',
-    '我这周和中转站花了多少钱？',
+    '最近三个月哪类支出增长最快？',
     '月底了，给我三条能立刻执行的省钱建议',
   ];
 
@@ -147,7 +147,7 @@
     } catch (e) {
       $('#aiStatus').textContent = 'AI 配置读取失败：' + e.message;
     }
-    loadUsage();
+    loadHistory();
     loadKnowledge();
   }
 
@@ -184,12 +184,14 @@
       S.model = e.target.value;
       localStorage.setItem('qj-ai-model', S.model);
       $('#aiStatus').textContent = `已连接 · ${modelLabel(S.model)}`;
+      updateCard();
       // 同步到服务端：换浏览器/设备打开也还是这个模型
       Q().api('/api/v1/ai/model', { method: 'POST', body: JSON.stringify({ model: S.model }) })
         .catch(() => {});
     });
     $('#btnAiNew').onclick = newConversation;
-    $('#btnAiHistory').onclick = toggleSessions;
+    const allBtn = $('#btnHistoryAll');
+    if (allBtn) allBtn.onclick = toggleSessions;
     $('#btnSessionClose').onclick = () => { $('#sessionDrawer').hidden = true; };
     $('#sessionDrawer').addEventListener('click', (e) => {
       if (e.target.id === 'sessionDrawer') $('#sessionDrawer').hidden = true;
@@ -197,37 +199,31 @@
     $('#btnAiStop').onclick = () => {
       if (S.controller) S.controller.abort();
     };
-    $('#btnUsageRefresh').onclick = () => loadUsage(true);
     $('#btnKnowRefresh').onclick = () => loadKnowledge(true);
   }
 
-  /* ---------- 用量 ---------- */
-  async function loadUsage(refresh) {
+  /* ---------- 历史对话 ---------- */
+  async function loadHistory() {
+    const host = $('#aiHistoryList');
+    if (!host) return;
     const { api } = Q();
     try {
-      const u = await api('/api/v1/ai/usage' + (refresh ? '?refresh=true' : ''));
-      S.usage = u;
-      if (!u.ok) {
-        $('#aiBalance').textContent = '—';
-        $('#aiBalanceUnit').textContent = u.error ? '' : '';
-        $('#aiUsageAt').textContent = u.error || '读取失败';
+      const r = await api('/api/v1/ai/conversations?limit=6');
+      const items = r.items || [];
+      if (!items.length) {
+        host.innerHTML = '<p class="muted">还没有对话，问一句就开始了</p>';
         return;
       }
-      const unit = u.unit === 'CNY' ? '元' : (u.unit || '');
-      $('#aiBalance').textContent = Number(u.balance || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-      $('#aiBalanceUnit').textContent = (unit ? unit + ' · ' : '') + '上游口径';
-      $('#aiUsageAt').textContent = `${u.plan || '钱包'} · ${u.fetched_at ? u.fetched_at.slice(11, 16) : ''} 更新`;
-      const td = u.today || {};
-      $('#aiToday').textContent = '$' + Number(td.actual_cost || td.cost || 0).toFixed(4);
-      const tt = u.total || {};
-      $('#aiTotal').textContent = '$' + Number(tt.actual_cost || tt.cost || 0).toFixed(2);
-      const local = u.local || {};
-      $('#aiLocal').textContent = `${local.calls || 0} 次 · ${fmtTokens(local.total_tokens || 0)} tokens`;
-      const daily = (u.daily || []).map((d) => Number(d.actual_cost || d.cost || 0));
-      if (daily.length > 1) window.Charts.spark($('#aiUsageSpark'), daily, { height: 56, unit: '$', labels: (u.daily || []).map((d) => String(d.date || '').slice(5)) });
-      updateCard();
+      host.innerHTML = items.map((c) => `
+        <button class="history-item${c.conversation_id === S.conversationId ? ' on' : ''}" data-id="${esc(c.conversation_id)}" type="button">
+          <span class="h-title">${esc(c.title || '未命名对话')}</span>
+          <span class="h-meta">${Q().relative(c.updated_at)} · ${c.messages || 0} 条</span>
+        </button>`).join('');
+      $$('.history-item', host).forEach((el) => {
+        el.addEventListener('click', () => loadConversation(el.dataset.id));
+      });
     } catch (e) {
-      $('#aiUsageAt').textContent = '读取失败：' + e.message;
+      host.innerHTML = `<p class="muted">历史读取失败：${esc(e.message)}</p>`;
     }
   }
 
@@ -238,13 +234,12 @@
     return String(n);
   }
 
+  /* 概览页的 AI 入口卡：展示当前模型与知识库规模 */
   function updateCard() {
-    const u = S.usage;
-    if (!u || !u.ok) return;
-    const unit = u.unit === 'CNY' ? '元' : '';
-    $('#aiCardBalance').textContent = Number(u.balance || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ' + unit;
-    const td = u.today || {};
-    $('#aiCardToday').textContent = '$' + Number(td.actual_cost || td.cost || 0).toFixed(3);
+    const modelEl = $('#aiCardModel');
+    if (modelEl && S.model) modelEl.textContent = modelLabel(S.model);
+    const knowEl = $('#aiCardKnowledge');
+    if (knowEl && S.knowledge && S.knowledge.available) knowEl.textContent = `${S.knowledge.bill_count || 0} 条`;
   }
 
   /* ---------- 知识库 ---------- */
@@ -259,6 +254,7 @@
         return;
       }
       $('#aiKnowAt').textContent = `${k.bill_count} 条 · ${k.generated_at ? k.generated_at.slice(11, 16) : ''}`;
+      updateCard();
       const months = (k.months || []).slice(-2).reverse();
       host.innerHTML = `
         <div class="know-stats">
@@ -282,6 +278,7 @@
     S.history = [];
     $('#aiMessages').innerHTML = '';
     renderWelcome();
+    loadHistory();
     $('#aiInput').focus();
   }
 
@@ -291,7 +288,7 @@
       <div class="ai-welcome" id="aiWelcome">
         <div class="ai-orb"></div>
         <h3>把钱花在哪儿，我帮你看清楚</h3>
-        <p>我读过你的账单库，可以直接回答收支、分类、趋势、预算与中转站花费。</p>
+        <p>我读过你的账单库，可以直接回答收支、分类、趋势与预算。</p>
         <div class="ai-suggest" id="aiSuggest"></div>
       </div>`;
     $('#aiSuggest').innerHTML = QUICK.slice(0, 3).map((q) => `<button class="suggest-chip">${esc(q)}</button>`).join('');
@@ -360,6 +357,7 @@
       $('#sessionDrawer').hidden = true;
       S.stick = true;
       scrollBottom(true);
+      loadHistory();
     } catch (e) {
       Q().toast('会话读取失败：' + e.message, 'err');
     }
@@ -548,7 +546,7 @@
       bubble.classList.remove('pending');
       scrollBottom();
       updateJump();
-      loadUsage();
+      loadHistory();
     }
   }
 
@@ -585,7 +583,7 @@
     init,
     open: function () { init(); setTimeout(() => $('#aiInput').focus(), 120); },
     updateCard,
-    reload: () => { loadUsage(true); loadKnowledge(true); },
+    reload: () => { loadHistory(); loadKnowledge(true); },
   };
 
   document.addEventListener('DOMContentLoaded', () => {
