@@ -1,7 +1,7 @@
 services:
   qianji-api:
     build: .
-    image: qianji-api:4.6.2
+    image: qianji-api:4.6.4
     container_name: qianji-api
     restart: unless-stopped
     ports:

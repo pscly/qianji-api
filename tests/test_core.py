@@ -266,3 +266,40 @@ def test_bill_id_stays_string(store):
     store.upsert_bills([{**BASE_BILL, "id": big}])
     assert store.query_bills(limit=1)[0]["id"] == big
     assert isinstance(store.query_bills(limit=1)[0]["id"], str)
+
+
+# ---------------- 分类聚合：跨账本同名合并 ----------------
+
+
+def test_group_by_category_merges_same_name_across_books():
+    """钱迹每个账本有独立分类，同名不同 ID；图表里不能重复出现。"""
+    from qianji_api.analytics import group_by_category
+
+    rows = [
+        {"type": 0, "money": 10.0, "cateid": 1001},
+        {"type": 0, "money": 5.0, "cateid": 2001},
+        {"type": 0, "money": 2.0, "cateid": 1002},
+        {"type": 1, "money": 300.0, "cateid": 1003},
+    ]
+    items = group_by_category(rows, {1001: "三餐", 2001: "三餐", 1002: "交通", 1003: "工资"})
+    names = [i["name"] for i in items]
+    assert names.count("三餐") == 1
+    three = next(i for i in items if i["name"] == "三餐")
+    assert three["amount"] == 15.0 and three["count"] == 2
+    assert sorted(three["cateids"]) == [1001, 2001]
+    # 主 cateid 取金额更大的那个，保持单值字段可用
+    assert three["cateid"] == 1001
+    # 支出/收入同名不算重复（类型不同，语义不同）
+    assert {i["type"] for i in items if i["name"] == "三餐"} == {0}
+
+
+def test_group_by_category_keeps_income_and_expense_separate():
+    from qianji_api.analytics import group_by_category
+
+    rows = [
+        {"type": 0, "money": 10.0, "cateid": 1},
+        {"type": 1, "money": 20.0, "cateid": 2},
+    ]
+    items = group_by_category(rows, {1: "其它", 2: "其它"})
+    assert len(items) == 2
+    assert {i["type"] for i in items} == {0, 1}

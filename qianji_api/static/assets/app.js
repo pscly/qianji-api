@@ -295,10 +295,26 @@
     typeSel.innerHTML = '<option value="">全部类型</option>' + [0, 1, 2, 3].map((t) => `<option value="${t}">${TYPE[t]}</option>`).join('');
 
     const cateSel = $('#fCate');
-    cateSel.innerHTML = '<option value="">全部分类</option>' + cats
-      .slice()
-      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
-      .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    // 钱迹每个账本各有一套分类，同名不同 ID；下拉按名称合并，value 存整组 ID
+    const catGroups = new Map();
+    cats.forEach((c) => {
+      const name = String(c.name || '').trim();
+      if (!name) return;
+      const key = `${c.type == null ? '' : c.type}|${name}`;
+      if (!catGroups.has(key)) catGroups.set(key, { name, type: c.type, ids: [] });
+      const g = catGroups.get(key);
+      if (!g.ids.includes(String(c.id))) g.ids.push(String(c.id));
+    });
+    const catList = Array.from(catGroups.values())
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+    state.catGroups = catList;
+    cateSel.innerHTML = '<option value="">全部分类</option>' + catList
+      .map((g) => {
+        const suffix = Number(g.type) === 1 ? '（收入）' : '';
+        const multi = g.ids.length > 1 ? ` (${g.ids.length})` : '';
+        return `<option value="${esc(g.ids.join(','))}">${esc(g.name)}${suffix}${multi}</option>`;
+      })
+      .join('');
 
     const assetSel = $('#fAsset');
     assetSel.innerHTML = '<option value="">全部资产</option>' + assets
@@ -329,7 +345,26 @@
     $('#btnAdvanced') && $('#btnAdvanced').classList.add('on');
     $('#fSince').value = o.since || '';
     $('#fUntil').value = o.until || '';
-    $('#fCate').value = o.cateid != null ? String(o.cateid) : '';
+    let cateVal = '';
+    if (o.cateids && o.cateids.length) cateVal = o.cateids.join(',');
+    else if (o.cateid != null) cateVal = String(o.cateid);
+    const sel = $('#fCate');
+    if (cateVal && !$(`option[value="${cateVal}"]`, sel)) {
+      const want = String(cateVal).split(',').filter(Boolean);
+      const wantSet = new Set(want);
+      const opts = $$('option', sel).filter((op) => op.value);
+      // ① 成员完全一致（顺序不同） ② 选项是这组 ID 的超集（下钻只带一个账本的 ID 时也能落到合并项）
+      const exact = opts.find((op) => {
+        const ids = op.value.split(',').filter(Boolean);
+        return ids.length === wantSet.size && ids.every((v) => wantSet.has(v));
+      });
+      const superset = exact || opts.find((op) => {
+        const ids = op.value.split(',').filter(Boolean);
+        return want.every((v) => ids.includes(v));
+      });
+      cateVal = superset ? superset.value : '';
+    }
+    sel.value = cateVal;
     $('#fQ').value = '';
     state.range = '';
     state.page = 0;
@@ -356,12 +391,15 @@
 
   function drillCategory(item, month) {
     const b = monthBounds(month);
-    const cateid = item && item.cateid != null ? item.cateid : null;
+    const ids = item && Array.isArray(item.cateids) && item.cateids.length
+      ? item.cateids
+      : (item && item.cateid != null ? [item.cateid] : null);
     gotoBills({
       since: b ? b.since : '',
       until: b ? b.until : '',
-      cateid,
-      note: cateid != null ? `已按分类「${item.name || ''}」筛选` : '已切到账单',
+      cateids: ids,
+      cateid: ids && ids.length === 1 ? ids[0] : null,
+      note: ids ? `已按分类「${item.name || ''}」筛选` : '已切到账单',
     });
   }
 
@@ -822,7 +860,12 @@
     if (until) f.until = until;
     if ($('#fBook').value) f.book_id = $('#fBook').value;
     if ($('#fType').value !== '') f.type = $('#fType').value;
-    if ($('#fCate').value) f.cateid = $('#fCate').value;
+    const cateVal = $('#fCate').value;
+    if (cateVal) {
+      const ids = String(cateVal).split(',').filter(Boolean);
+      if (ids.length > 1) f.cateids = ids.join(',');
+      else f.cateid = ids[0];
+    }
     if ($('#fAsset').value) f.assetid = $('#fAsset').value;
     if ($('#fTag').value) f.tag = $('#fTag').value;
     if ($('#fQ').value.trim()) f.q = $('#fQ').value.trim();

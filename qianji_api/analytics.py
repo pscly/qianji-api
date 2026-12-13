@@ -100,28 +100,48 @@ def group_by_category(
     rows: Iterable[dict[str, Any]],
     category_names: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
+    """按分类聚合。
+
+    钱迹的每个账本各有一套分类，同名分类在不同账本里 ID 不同（例如「三餐」在
+    日常账本是 41793735、在小共享是 118735307）。按 cateid 分组会让同名分类
+    在图表里重复出现好几次，所以这里**按 (类型, 名称) 合并**，并把所有来源 ID
+    收集到 `cateids`，前端下钻时用整组 ID 过滤，不会漏掉另一个账本的账单。
+    """
     names = category_names or {}
-    buckets: dict[tuple[int, int], dict[str, Any]] = {}
+    buckets: dict[tuple[int, str], dict[str, Any]] = {}
     for b in rows:
         tcode = _i(b.get("type"))
         if tcode not in (0, 1):
             continue
         cid = _i(b.get("cateid"), -1)
-        key = (tcode, cid)
+        name = names.get(cid) or f"分类{cid}"
+        key = (tcode, name)
         item = buckets.setdefault(
             key,
             {
                 "cateid": cid,
-                "name": names.get(cid, f"分类{cid}"),
+                "cateids": [],
+                "name": name,
                 "type": tcode,
                 "type_name": TYPE_NAMES.get(tcode, str(tcode)),
                 "amount": 0.0,
                 "count": 0,
+                "_by_id": {},
             },
         )
+        if cid not in item["cateids"]:
+            item["cateids"].append(cid)
         item["amount"] = round(item["amount"] + _f(b.get("money")), 2)
         item["count"] += 1
-    return sorted(buckets.values(), key=lambda x: x["amount"], reverse=True)
+        item["_by_id"][cid] = round(item["_by_id"].get(cid, 0.0) + _f(b.get("money")), 2)
+
+    out = sorted(buckets.values(), key=lambda x: x["amount"], reverse=True)
+    for item in out:
+        # 主 cateid 取该名称下金额最大的那个，保证单值字段依然可用
+        best = max(item["_by_id"].items(), key=lambda kv: kv[1], default=(item["cateid"], 0))
+        item["cateid"] = best[0]
+        item.pop("_by_id", None)
+    return out
 
 
 def group_by_asset(

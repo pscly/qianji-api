@@ -385,6 +385,7 @@ class Store:
         book_id: int | None = None,
         bill_type: int | None = None,
         cateid: int | None = None,
+        cateids: list[int] | None = None,
         assetid: int | None = None,
         tag: str | None = None,
         min_amount: float | None = None,
@@ -400,6 +401,7 @@ class Store:
             book_id=book_id,
             bill_type=bill_type,
             cateid=cateid,
+            cateids=cateids,
             assetid=assetid,
             tag=tag,
             min_amount=min_amount,
@@ -418,6 +420,7 @@ class Store:
         book_id: int | None = None,
         bill_type: int | None = None,
         cateid: int | None = None,
+        cateids: list[int] | None = None,
         assetid: int | None = None,
         tag: str | None = None,
         min_amount: float | None = None,
@@ -430,6 +433,7 @@ class Store:
             book_id=book_id,
             bill_type=bill_type,
             cateid=cateid,
+            cateids=cateids,
             assetid=assetid,
             tag=tag,
             min_amount=min_amount,
@@ -453,16 +457,23 @@ class Store:
         if kw.get("bill_type") is not None:
             where.append("type = ?")
             args.append(kw["bill_type"])
-        if kw.get("cateid") is not None:
+        cateids = kw.get("cateids")
+        if cateids:
+            # 同名分类跨账本：一组 ID 一起命中
+            nums = [int(c) for c in cateids]
+            where.append("cateid IN (" + ",".join("?" for _ in nums) + ")")
+            args.extend(nums)
+        elif kw.get("cateid") is not None:
             where.append("cateid = ?")
             args.append(kw["cateid"])
         if kw.get("assetid") is not None:
             where.append("(assetid = ? OR fromid = ? OR targetid = ?)")
             args.extend([kw["assetid"]] * 3)
         if kw.get("q"):
-            where.append("(remark LIKE ? OR raw LIKE ?)")
-            like = f"%{kw['q']}%"
-            args.extend([like, like])
+            # 只匹配备注：以前连 raw JSON 一起 LIKE，会把分类名/资产名也算命中，
+            # 搜「零食」会返回该分类下的全部账单，跟文档写的「匹配备注」不符。
+            where.append("remark LIKE ?")
+            args.append(f"%{kw['q']}%")
         if kw.get("tag"):
             # 标签存在 raw JSON 的 extra.tags 里，按 JSON 字符串片段匹配
             where.append("raw LIKE ?")

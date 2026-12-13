@@ -187,7 +187,7 @@ function ok(cond, name, extra) {
   ok((await page.locator("#aiModel option").count()) >= 3, "模型下拉有选项");
   ok((await page.locator("#aiQuickAsks .ask-chip").count()) >= 4, "快捷提问已渲染");
   const aiStatus = await page.locator("#aiStatus").innerText();
-  ok(/已连接|未启用|失败/.test(aiStatus), "AI 状态文案正常", aiStatus);
+  ok(/已连接|未启用|未配置|失败/.test(aiStatus), "AI 状态文案正常", aiStatus);
   ok((await page.locator("#aiHistoryList").innerText()).length > 0, "侧栏历史对话已渲染");
   ok((await page.locator("#aiUsageAt").count()) === 0, "不再展示中转站额度卡");
   const historyCount = await page.locator("#aiHistoryList .history-item").count();

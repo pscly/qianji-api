@@ -110,7 +110,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="钱迹账单接口",
     description="钱迹 App 同步协议逆向实现：账单查询、统计聚合、账单修改（支持预览与撤销）。",
-    version="4.6.2",
+    version="4.6.4",
     lifespan=lifespan,
 )
 
@@ -425,6 +425,22 @@ def delete_session(response: Response):
 # ---------------- v1: 账单查询 ----------------
 
 
+
+def _parse_ids(raw: str | None) -> list[int] | None:
+    """把 "1,2,3" 解析成 [1,2,3]；空值返回 None。"""
+    if not raw:
+        return None
+    out: list[int] = []
+    for part in str(raw).replace(" ", "").split(","):
+        if not part:
+            continue
+        try:
+            out.append(int(part))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"cateids 里有非数字：{part}") from None
+    return out or None
+
+
 @app.get(f"{V1}/bills", tags=["账单查询"], summary="账单列表（多条件筛选 + 排序 + 分页）", dependencies=[Auth])
 def bills_v1(
     q: str | None = Query(None, description="关键词，匹配备注"),
@@ -433,6 +449,7 @@ def bills_v1(
     book_id: int | None = Query(None, description="账本 ID，-1 为日常账本"),
     type: int | None = Query(None, alias="type", description="0支出 1收入 2转账 3不计入"),
     cateid: int | None = Query(None, description="分类 ID"),
+    cateids: str | None = Query(None, description="分类 ID 列表（逗号分隔）；跨账本同名分类可一次传多个"),
     assetid: int | None = Query(None, description="资产 ID（含转账双方）"),
     tag: str | None = Query(None, description="标签名"),
     min_amount: float | None = Query(None, description="金额下限（按绝对值）"),
@@ -450,6 +467,7 @@ def bills_v1(
         book_id=book_id,
         bill_type=type,
         cateid=cateid,
+        cateids=_parse_ids(cateids),
         assetid=assetid,
         tag=tag,
         min_amount=min_amount,
@@ -552,6 +570,7 @@ def digest(
     book_id: int | None = Query(None),
     type: int | None = Query(None),
     cateid: int | None = Query(None),
+    cateids: str | None = Query(None, description="分类 ID 列表（逗号分隔）"),
     assetid: int | None = Query(None),
     tag: str | None = Query(None),
     min_amount: float | None = Query(None),
@@ -568,6 +587,7 @@ def digest(
             book_id=book_id,
             bill_type=type,
             cateid=cateid,
+            cateids=_parse_ids(cateids),
             assetid=assetid,
             tag=tag,
             min_amount=min_amount,
@@ -688,6 +708,7 @@ def stats_filtered(
     book_id: int | None = Query(None),
     type: int | None = Query(None),
     cateid: int | None = Query(None),
+    cateids: str | None = Query(None, description="分类 ID 列表（逗号分隔）"),
     assetid: int | None = Query(None),
     tag: str | None = Query(None),
     min_amount: float | None = Query(None),
@@ -703,6 +724,7 @@ def stats_filtered(
             book_id=book_id,
             bill_type=type,
             cateid=cateid,
+            cateids=_parse_ids(cateids),
             assetid=assetid,
             tag=tag,
             min_amount=min_amount,
@@ -1086,7 +1108,7 @@ def export_csv_legacy(
 ):
     rows = get_service().export_rows(
         q=q, since=since, until=until, book_id=book_id, bill_type=type,
-        cateid=cateid, assetid=assetid, tag=tag, limit=limit,
+        cateid=cateid, cateids=_parse_ids(cateids), assetid=assetid, tag=tag, limit=limit,
     )
     body = _export_payload("csv", rows, get_service().meta(), _export_title(since, until))
     return Response(
