@@ -1,5 +1,5 @@
 /**
- * 概览趋势范围切换：近一周 / 近一月 / 近 3 月 / 近 12 月，悬停出数、点击看明细。
+ * 概览趋势范围与粒度切换：本周 / 本月 / 近 3 月 / 今年 / 近 12 月，按日 / 周 / 月聚合，悬停出数、点击看明细。
  * 用法：QJ_BASE=http://... QJ_CHROME=/usr/bin/google-chrome node tests/ui_trend.js
  */
 const { chromium } = require('playwright-core');
@@ -20,7 +20,9 @@ function ok(c, name, extra) {
   page.on('pageerror', (e) => errs.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   const tip = () => page.evaluate(() => {
-    const t = document.querySelector('.chart-tip-local.is-show') || document.querySelector('#chart-tip.is-show');
+    const t = document.querySelector('.chart-tip-local.is-show[data-for="ovTrend"]')
+      || document.querySelector('#chart-tip.is-show')
+      || Array.from(document.querySelectorAll('.chart-tip-local.is-show'))[0];
     return t ? { text: t.innerText.replace(/\s+/g, ' ').trim(), visible: true } : { text: '', visible: false };
   });
 
@@ -28,14 +30,21 @@ function ok(c, name, extra) {
   await page.waitForTimeout(2400);
 
   const spans = [
-    ['week', '近一周', 7, 'day'],
-    ['month', '近一月', 30, 'day'],
-    ['quarter', '近 3 月', 13, 'week'],
-    ['year', '近 12 个月', 12, 'month'],
+    ['week', '本周', 7, 'day'],
+    ['month', '本月', 28, 'day'],
+    ['quarter', '近 3 月', 89, 'day'],
+    ['year', '今年', 12, 'week'],
+    ['year12', '近 12 月', 12, 'month'],
   ];
 
   for (const [span, title, expectBars, kind] of spans) {
     await page.click(`#ovTrendRange button[data-span="${span}"]`);
+    await page.waitForTimeout(1000);
+    // 统一到该档的默认粒度，保证断言稳定
+    await page.evaluate((g) => {
+      const btn = document.querySelector(`#ovTrendGran button[data-gran="${g}"]`);
+      if (btn && !btn.classList.contains('hidden')) btn.click();
+    }, kind === 'day' ? 'day' : (kind === 'week' ? 'week' : 'month'));
     await page.waitForTimeout(1100);
     const info = await page.evaluate(() => ({
       title: document.querySelector('#ovTrendTitle').textContent,
@@ -82,7 +91,7 @@ function ok(c, name, extra) {
     span: document.querySelector('#ovTrendRange button.on').dataset.span,
     title: document.querySelector('#ovTrendTitle').textContent,
   }));
-  ok(kept.span === 'month' && kept.title === '近一月', '刷新后仍是上次选的范围', JSON.stringify(kept));
+  ok(kept.span === 'month' && kept.title === '本月', '刷新后仍是上次选的范围', JSON.stringify(kept));
   await page.screenshot({ path: path.join(__dirname, 'shots', 'trend-month.png') });
 
   ok(errs.length === 0, '无 console 错误', errs.slice(0, 2).join(' | '));

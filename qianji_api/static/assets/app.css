@@ -3279,7 +3279,7 @@ svg.chart-svg .chart-guide.is-over .chart-dot {
 
 /* ---------- AI 对话：回到底部 + 流式不打扰阅读 ---------- */
 .ai-chat { position: relative; }
-.ai-messages { scroll-behavior: auto; overflow-anchor: auto; }
+.ai-messages { scroll-behavior: auto; /* 自己管滚动，关掉浏览器的锚定修正，避免流式重绘时页面自己跳动 */ overflow-anchor: none; }
 .ai-jump {
   position: absolute;
   right: 18px;
@@ -3727,4 +3727,14 @@ svg.chart-svg-donut circle.chart-arc.is-hot {
 
 @media (prefers-reduced-motion: reduce) {
   .nav-dot.is-run, .history-item .h-run, .nav-item.is-running svg { animation: none; }
+}
+
+/* ---------- 趋势卡：粒度切换 ---------- */
+.seg-gran button { padding: 0 9px; }
+.seg-gran button.hidden { display: none; }
+.seg-gran button:disabled { opacity: 0.35; cursor: not-allowed; }
+.trend-head-right { gap: 8px; }
+@media (max-width: 900px) {
+  .trend-head-right { row-gap: 6px; }
+  .seg-gran button { padding: 0 7px; }
 }

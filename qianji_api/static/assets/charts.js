@@ -916,6 +916,7 @@
     if (st.card === host && st.tipEl && !host.contains(st.tipEl)) {
       host.appendChild(st.tipEl);
     }
+    st.noFloat = false; // 趋势卡要浮动块（环形图会把它关掉，这里必须复位）
     st.current = {
       svg: s,
       width,

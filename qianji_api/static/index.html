@@ -206,10 +206,16 @@
               </div>
               <div class="trend-head-right">
                 <div class="seg seg-sm" id="ovTrendRange" role="tablist" aria-label="趋势范围">
-                  <button type="button" data-span="week" role="tab">近一周</button>
-                  <button type="button" data-span="month" role="tab">近一月</button>
+                  <button type="button" data-span="week" role="tab">本周</button>
+                  <button type="button" data-span="month" role="tab">本月</button>
                   <button type="button" data-span="quarter" role="tab">近 3 月</button>
-                  <button type="button" data-span="year" role="tab" class="on" aria-selected="true">近 12 月</button>
+                  <button type="button" data-span="year" role="tab">今年</button>
+                  <button type="button" data-span="year12" role="tab" class="on" aria-selected="true">近 12 月</button>
+                </div>
+                <div class="seg seg-sm seg-gran" id="ovTrendGran" role="tablist" aria-label="统计粒度">
+                  <button type="button" data-gran="day" role="tab">日</button>
+                  <button type="button" data-gran="week" role="tab">周</button>
+                  <button type="button" data-gran="month" role="tab">月</button>
                 </div>
                 <div class="legend"><span><i class="swatch exp"></i>支出</span><span><i class="swatch inc"></i>收入</span></div>
               </div>

@@ -74,7 +74,8 @@
     auditPage: 0,
     loaded: {},
     ovMonth: null,
-    trendSpan: localStorage.getItem('qj-trend-span') || 'year',
+    trendSpan: localStorage.getItem('qj-trend-span') || 'year12',
+    trendGran: localStorage.getItem('qj-trend-gran') || 'month',
     insights: null,
     budget: null,
     auditTotal: null,
@@ -684,58 +685,82 @@
 
   /* ---------- 概览趋势：近一周 / 近一月 / 近 3 月 / 近 12 月 ---------- */
   const TREND_META = {
-    week: { title: '近一周', sub: '按天 · 悬停看数据，点击看当天明细', days: 7, bucket: 'day' },
-    month: { title: '近一月', sub: '按天 · 悬停看数据，点击看当天明细', days: 30, bucket: 'day' },
-    quarter: { title: '近 3 月', sub: '按周汇总 · 悬停看数据，点击看这一周', days: 91, bucket: 'week' },
-    year: { title: '近 12 个月趋势', sub: '按月 · 悬停看数据，点击看这个月', bucket: 'month' },
+    week: { title: '本周', days: 'week', grans: ['day'], def: 'day' },
+    month: { title: '本月', days: 'month', grans: ['day', 'week'], def: 'day' },
+    quarter: { title: '近 3 月', days: 'quarter', grans: ['day', 'week', 'month'], def: 'week' },
+    year: { title: '今年', days: 'year', grans: ['week', 'month'], def: 'month' },
+    year12: { title: '近 12 月', days: 'year12', grans: ['week', 'month'], def: 'month' },
   };
+  const GRAN_LABEL = { day: '按天', week: '按周', month: '按月' };
 
   function isoOf(d) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
-  function dayRange(days) {
-    const end = new Date();
-    const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1));
-    return { since: isoOf(start), until: isoOf(end) };
+  function startOfWeek(d) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return x;
+  }
+
+  /* 各种跨度对应的起止日期（自然周 / 自然月 / 自然年，其余按天数往前推） */
+  function spanRange(kind) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (kind === 'week') {
+      const s = startOfWeek(today);
+      const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+      return { since: isoOf(s), until: isoOf(e) };
+    }
+    if (kind === 'month') {
+      const s = new Date(now.getFullYear(), now.getMonth(), 1);
+      const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { since: isoOf(s), until: isoOf(e) };
+    }
+    if (kind === 'year') {
+      return { since: `${now.getFullYear()}-01-01`, until: `${now.getFullYear()}-12-31` };
+    }
+    if (kind === 'year12') {
+      const s = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+      const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { since: isoOf(s), until: isoOf(e) };
+    }
+    // quarter：含本月在内往前 3 个自然月
+    const s = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+    const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { since: isoOf(s), until: isoOf(e) };
   }
 
   let trendRenderToken = 0;
 
   function renderTrend(months) {
-    // 递增 token 去竞态：连续切档或概览重新加载并发触发时，旧的 stats/daily 异步回调直接丢弃，不覆盖新图
     const token = ++trendRenderToken;
-    const span = TREND_META[state.trendSpan] ? state.trendSpan : 'year';
-    const meta = TREND_META[span];
+    const spanKey = TREND_META[state.trendSpan] ? state.trendSpan : 'year12';
+    const meta = TREND_META[spanKey];
+    // 粒度：不被该跨度允许时回落到默认粒度
+    let gran = meta.grans.includes(state.trendGran) ? state.trendGran : meta.def;
+    state.trendGran = gran;
+    const host = $('#ovTrend');
     const title = $('#ovTrendTitle');
     const sub = $('#ovTrendSub');
-    const host = $('#ovTrend');
     if (title) title.textContent = meta.title;
-    if (sub) sub.textContent = meta.sub;
+    if (sub) sub.textContent = `${GRAN_LABEL[gran]} · 悬停看数据，点击看明细`;
+
     $$('#ovTrendRange button').forEach((b) => {
-      const on = b.dataset.span === span;
+      const on = b.dataset.span === spanKey;
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    if (span === 'year') {
-      const src = Array.isArray(months) ? months : ((state.overview && state.overview._months) || []);
-      const items = src.map((m) => {
-        const b = monthBounds(m.month) || {};
-        return {
-          label: String(m.month || '').slice(2).replace('-', '/'),
-          title: m.month,
-          month: m.month,
-          expense: m.expense || 0,
-          income: m.income || 0,
-          since: b.since,
-          until: b.until,
-        };
-      });
-      Charts.trend(host, items, { onPick: trendPick });
-      return;
-    }
-    // 按天取数，再视需要聚合成周
-    const range = dayRange(meta.days);
+    $$('#ovTrendGran button').forEach((b) => {
+      const allowed = meta.grans.includes(b.dataset.gran);
+      b.disabled = !allowed;
+      b.classList.toggle('hidden', !allowed);
+      const on = b.dataset.gran === gran;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+
+    const range = spanRange(meta.days);
     const book = state.bookId;
     api('/api/v1/stats/daily?since=' + range.since + '&until=' + range.until
       + (book != null ? '&book_id=' + book : ''))
@@ -743,54 +768,7 @@
         if (token !== trendRenderToken) return;
         const byDay = {};
         (r.items || []).forEach((d) => { byDay[String(d.date)] = d; });
-        const items = [];
-        if (meta.bucket === 'day') {
-          const cur = new Date(range.since + 'T00:00:00');
-          for (let i = 0; i < meta.days; i++) {
-            const key = isoOf(cur);
-            const d = byDay[key];
-            items.push({
-              label: `${cur.getMonth() + 1}/${cur.getDate()}`,
-              title: key,
-              month: key,
-              expense: (d && d.expense) || 0,
-              income: (d && d.income) || 0,
-              since: key,
-              until: key,
-            });
-            cur.setDate(cur.getDate() + 1);
-          }
-        } else {
-          // 周聚合：以周一为起点
-          const start = new Date(range.since + 'T00:00:00');
-          const offset = (start.getDay() + 6) % 7;
-          start.setDate(start.getDate() - offset);
-          const end = new Date(range.until + 'T00:00:00');
-          while (start <= end) {
-            const wStart = new Date(start);
-            const wEnd = new Date(start);
-            wEnd.setDate(wEnd.getDate() + 6);
-            let exp = 0;
-            let inc = 0;
-            for (let i = 0; i < 7; i++) {
-              const key = isoOf(new Date(wStart.getFullYear(), wStart.getMonth(), wStart.getDate() + i));
-              const d = byDay[key];
-              if (!d) continue;
-              exp += Number(d.expense) || 0;
-              inc += Number(d.income) || 0;
-            }
-            items.push({
-              label: `${wStart.getMonth() + 1}/${wStart.getDate()}`,
-              title: `${isoOf(wStart)} ~ ${isoOf(wEnd)}`,
-              month: isoOf(wStart),
-              expense: exp,
-              income: inc,
-              since: isoOf(wStart),
-              until: isoOf(wEnd),
-            });
-            start.setDate(start.getDate() + 7);
-          }
-        }
+        const items = buildBuckets(range, gran, byDay);
         Charts.trend(host, items, { onPick: trendPick });
       })
       .catch(() => {
@@ -801,6 +779,89 @@
         }
         window.Charts && window.Charts.hideTip();
       });
+  }
+
+  /* 把逐日数据装成日 / 周 / 月三种桶（区间两端按实际边界裁剪，不越界） */
+  function buildBuckets(range, gran, byDay) {
+    const items = [];
+    const sumRange = (s, e) => {
+      let exp = 0;
+      let inc = 0;
+      const cur = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+      while (cur <= e) {
+        const d = byDay[isoOf(cur)];
+        if (d) { exp += Number(d.expense) || 0; inc += Number(d.income) || 0; }
+        cur.setDate(cur.getDate() + 1);
+      }
+      return { exp: Math.round(exp * 100) / 100, inc: Math.round(inc * 100) / 100 };
+    };
+
+    if (gran === 'day') {
+      const cur = new Date(range.since + 'T00:00:00');
+      const end = new Date(range.until + 'T00:00:00');
+      while (cur <= end) {
+        const key = isoOf(cur);
+        const d = byDay[key];
+        items.push({
+          label: `${cur.getMonth() + 1}/${cur.getDate()}`,
+          title: key,
+          month: key,
+          expense: (d && d.expense) || 0,
+          income: (d && d.income) || 0,
+          since: key,
+          until: key,
+        });
+        cur.setDate(cur.getDate() + 1);
+      }
+      return items;
+    }
+
+    if (gran === 'week') {
+      const rangeStart = new Date(range.since + 'T00:00:00');
+      const rangeEnd = new Date(range.until + 'T00:00:00');
+      let cur = startOfWeek(rangeStart);
+      while (cur <= rangeEnd) {
+        const wEnd = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 6);
+        const s = cur < rangeStart ? rangeStart : cur;
+        const e = wEnd > rangeEnd ? rangeEnd : wEnd;
+        const { exp, inc } = sumRange(s, e);
+        items.push({
+          label: `${cur.getMonth() + 1}/${cur.getDate()}`,
+          title: `${isoOf(cur)} ~ ${isoOf(wEnd)}`,
+          month: isoOf(cur),
+          expense: exp,
+          income: inc,
+          since: isoOf(s),
+          until: isoOf(e),
+        });
+        cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 7);
+      }
+      return items;
+    }
+
+    // month
+    const rangeStart = new Date(range.since + 'T00:00:00');
+    const rangeEnd = new Date(range.until + 'T00:00:00');
+    let cur = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), 1);
+    while (cur <= rangeEnd) {
+      const mStart = new Date(cur.getFullYear(), cur.getMonth(), 1);
+      const mEnd = new Date(cur.getFullYear(), cur.getMonth() + 1, 0);
+      const s = mStart < rangeStart ? rangeStart : mStart;
+      const e = mEnd > rangeEnd ? rangeEnd : mEnd;
+      const { exp, inc } = sumRange(s, e);
+      const key = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}`;
+      items.push({
+        label: `${pad(cur.getMonth() + 1)}月`,
+        title: key,
+        month: key,
+        expense: exp,
+        income: inc,
+        since: isoOf(s),
+        until: isoOf(e),
+      });
+      cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+    }
+    return items;
   }
 
   function trendPick(p) {
@@ -1670,9 +1731,17 @@
       state.trendSpan = span;
       localStorage.setItem('qj-trend-span', span);
       const months = ((state.overview && state.overview._months) || []);
-      // 先清理旧提示再渲染，避免同步切回「近 12 月」后把重绘自愈出来的 tooltip 误隐藏
+      // 先清理旧提示再渲染，避免同步切回后把重绘自愈出来的 tooltip 误隐藏
       window.Charts && window.Charts.hideTip();
       renderTrend(months);
+    }));
+    $$('#ovTrendGran button').forEach((b) => b.addEventListener('click', () => {
+      const gran = b.dataset.gran;
+      if (!gran || gran === state.trendGran || b.disabled) return;
+      state.trendGran = gran;
+      localStorage.setItem('qj-trend-gran', gran);
+      window.Charts && window.Charts.hideTip();
+      renderTrend((state.overview && state.overview._months) || []);
     }));
     $('#ovMonth').addEventListener('change', () => {
       const m = $('#ovMonth').value;
