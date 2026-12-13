@@ -32,14 +32,5 @@ services:
       - ./data:/data
       # 可选：把本机钱迹客户端的库挂进来，才能用 import-local 导预算/历史账单。
       # 路径按你的实际安装位置改，挂不上不影响其他功能。
-      - C:/Users/pscly/AppData/Roaming/com.mutangtech.qianji.win/qianji_flutter:/client-db:ro
-
-
-
-
-
-
-
-
-
+      # - /path/to/qianji_flutter:/client-db:ro
 
