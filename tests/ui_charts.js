@@ -50,11 +50,21 @@ function ok(c, name, extra) {
   const cursor = await page.evaluate(() => getComputedStyle(document.querySelector('#ovTrend .chart-hit')).cursor);
   ok(cursor === 'pointer', '图表热区鼠标手型', cursor);
 
+  /* 边缘悬停：坐标轴标签附近也要有数据（整块 svg 可交互） */
+  ok(await hover('#ovTrend svg', 0.03, 0.96), '趋势图边缘可悬停');
+  t = await tip();
+  ok(t.visible && /支出/.test(t.text), '边缘悬停也显示数据', JSON.stringify(t));
+
   /* 环形图中心（以前是死区） */
   ok(await hover('#ovDonut svg', 0.5, 0.5), '环形图中心可悬停');
   t = await tip();
   ok(t.visible && /合计/.test(t.text) && /支出/.test(t.text), '环形图中心显示合计', JSON.stringify(t));
   await page.screenshot({ path: path.join(__dirname, 'shots', 'chart-donut-center.png') });
+
+  /* 环形图左上角空白（也应有合计） */
+  ok(await hover('#ovDonut svg', 0.12, 0.12), '环形图角落可悬停');
+  t = await tip();
+  ok(t.visible && /合计/.test(t.text), '环形图空白区显示合计', JSON.stringify(t));
 
   /* 环形图环带 */
   ok(await hover('#ovDonut svg', 0.92, 0.5), '环形图环带可悬停');

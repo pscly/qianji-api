@@ -389,12 +389,13 @@
     });
 
     const hits = el('g', { class: 'chart-hits' }, s);
+    el('rect', { x: 0, y: padT, width, height: height - padT, fill: 'transparent', class: 'chart-hit' }, hits);
     items.forEach((_, i) => {
       el('rect', {
         x: padL + step * i,
         y: padT,
         width: step + (i < items.length - 1 ? 0.5 : 0),
-        height: innerH,
+        height: height - padT,
         fill: 'transparent',
         class: 'chart-hit',
       }, hits);
@@ -414,7 +415,7 @@
 
     bindInteractive(s, hits, (e) => {
       const p = svgPoint(s, e, width, height);
-      if (!p || p.x < padL || p.x > width - padR || p.y < padT || p.y > padT + innerH) return null;
+      if (!p || p.y > height + 2) return null;
       const idx = Math.max(0, Math.min(items.length - 1, Math.floor((p.x - padL) / step)));
       const d = items[idx] || {};
       const exp = Number(d.expense) || 0;
@@ -620,6 +621,7 @@
     });
 
     const hits = el('g', { class: 'chart-hits' }, s);
+    el('rect', { x: 0, y: padT, width, height: height - padT, fill: 'transparent', class: 'chart-hit' }, hits);
     items.forEach((_, i) => {
       el('rect', {
         x: padL + step * i,
@@ -645,7 +647,7 @@
 
     bindInteractive(s, hits, (e) => {
       const p = svgPoint(s, e, width, height);
-      if (!p || p.x < padL || p.x > width - padR || p.y < padT || p.y > height) return null;
+      if (!p || p.y > height + 2) return null;
       const idx = Math.max(0, Math.min(items.length - 1, Math.floor((p.x - padL) / step)));
       const d = items[idx] || {};
       if (idx !== hotIdx) {
@@ -743,10 +745,8 @@
     const halo = el('circle', { cx: 0, cy: 0, r: '7', class: 'chart-dot-halo' }, guide);
     const dot = el('circle', { cx: 0, cy: 0, r: '3.5', class: 'chart-dot' }, guide);
 
-    const hitX = Math.max(0, padL - 6);
-    const hitW = Math.min(width, width - padR + 6) - hitX;
     const hit = el('rect', {
-      x: hitX, y: padT, width: hitW, height: innerH, fill: 'transparent', class: 'chart-hit',
+      x: 0, y: padT, width, height: height - padT, fill: 'transparent', class: 'chart-hit',
     }, s);
 
     let hotIdx = -1;
@@ -760,7 +760,7 @@
 
     bindInteractive(s, hit, (e) => {
       const p = svgPoint(s, e, width, height);
-      if (!p || p.x < hitX || p.x > hitX + hitW || p.y < padT || p.y > padT + innerH) return null;
+      if (!p || p.y > height + 2) return null;
       const t = (p.x - padL) / Math.max(1, innerW);
       const idx = Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
       if (idx !== hotIdx) {
