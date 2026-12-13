@@ -60,17 +60,112 @@
   let touchTimer = null;
   let lastTipHtml = '';
 
+  /* 趋势图宿主状态、可观测调试信息与全局指针追踪 */
+  const trendDebug = {
+    lastIndex: -1,
+    lastPoint: null,
+    renders: 0,
+  };
+  const trendHosts = new WeakMap();
+  const registeredTrendHosts = new Set();
+  let lastGlobalPointer = null;
+
+  function round1(v) {
+    return Math.round(v * 10) / 10;
+  }
+
+  function clearTrendHost(host, clearInside) {
+    const st = trendHosts.get(host);
+    if (!st) return;
+    if (st.touchTimer) {
+      clearTimeout(st.touchTimer);
+      st.touchTimer = null;
+    }
+    if (clearInside && st.lastPoint && st.lastPoint.inside) {
+      st.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+      trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+    }
+    if (st.current && st.current.clearVisual) {
+      st.current.clearVisual();
+    }
+    if (st.tipEl) {
+      st.tipEl.classList.remove('is-show');
+      st.tipEl.setAttribute('aria-hidden', 'true');
+    }
+    if (st.readoutEl && st.current) {
+      if (st.lastReadoutHtml !== st.current.summaryHtml) {
+        st.readoutEl.innerHTML = st.current.summaryHtml;
+        st.lastReadoutHtml = st.current.summaryHtml;
+      }
+      st.readoutEl.classList.remove('is-active');
+    }
+    if (st.active) {
+      st.active = false;
+      trendDebug.lastIndex = -1;
+    }
+  }
+
+  function hideAllTrendTips(clearInside, exceptHost) {
+    registeredTrendHosts.forEach((host) => {
+      if (!host.isConnected) {
+        registeredTrendHosts.delete(host);
+        return;
+      }
+      if (exceptHost && host === exceptHost) return;
+      clearTrendHost(host, clearInside);
+    });
+  }
+
+  function hideGlobalTip() {
+    if (touchTimer) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+    if (activeClear) {
+      const fn = activeClear;
+      activeClear = null;
+      fn();
+    }
+    activeSvg = null;
+    if (tipEl) {
+      tipEl.classList.remove('is-show', 'is-pinned');
+      tipEl.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function onViewportChange() {
+    hideGlobalTip();
+    hideAllTrendTips(true);
+  }
+
   function bindGlobalOnce() {
     if (globalBound) return;
     globalBound = true;
-    window.addEventListener('blur', hideTip);
-    window.addEventListener('resize', hideTip, { passive: true });
-    window.addEventListener('scroll', hideTip, { capture: true, passive: true });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) hideTip();
+    window.addEventListener('blur', () => {
+      lastGlobalPointer = null;
+      onViewportChange();
     });
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        lastGlobalPointer = null;
+        onViewportChange();
+      }
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
+      lastGlobalPointer = { clientX: e.clientX, clientY: e.clientY, ts: Date.now() };
+    }, { passive: true });
     document.addEventListener('pointerdown', (e) => {
-      if (activeSvg && !activeSvg.contains(e.target)) hideTip();
+      if (activeSvg && !activeSvg.contains(e.target)) hideGlobalTip();
+      registeredTrendHosts.forEach((host) => {
+        if (!host.isConnected) {
+          registeredTrendHosts.delete(host);
+          return;
+        }
+        if (!host.contains(e.target)) clearTrendHost(host, false);
+      });
     }, { passive: true });
   }
 
@@ -89,24 +184,13 @@
   }
 
   function hideTip() {
-    if (touchTimer) {
-      clearTimeout(touchTimer);
-      touchTimer = null;
-    }
-    if (activeClear) {
-      const fn = activeClear;
-      activeClear = null;
-      fn();
-    }
-    activeSvg = null;
-    if (tipEl) {
-      tipEl.classList.remove('is-show', 'is-pinned');
-      tipEl.setAttribute('aria-hidden', 'true');
-    }
+    hideGlobalTip();
+    hideAllTrendTips(false);
   }
 
   function resetHostTip(host) {
-    if (activeSvg && host && host.contains(activeSvg)) hideTip();
+    if (activeSvg && host && host.contains(activeSvg)) hideGlobalTip();
+    if (host && trendHosts.has(host)) clearTrendHost(host, false);
   }
 
   function positionTip(tip, clientX, clientY, isTouch) {
@@ -132,6 +216,7 @@
   }
 
   function showTip(svgEl, clearFn, html, clientX, clientY, isTouch) {
+    hideAllTrendTips(false);
     const tip = getTip();
     if (activeSvg && activeSvg !== svgEl && activeClear) {
       activeClear();
@@ -334,11 +419,260 @@
     host.appendChild(s);
   }
 
-  /* 月度分组柱状图：支出 / 收入 */
+  /* 趋势图专用：卡内浮动 tooltip + 常驻读数行 + 宿主容器级持久事件 */
+  function shortReadoutKey(d) {
+    const raw = String((d && (d.title || d.month || d.label)) || '');
+    const dayMatch = raw.match(/^\d{4}-(\d{2}-\d{2})$/);
+    if (dayMatch) return dayMatch[1];
+    const weekMatch = raw.match(/^\d{4}-(\d{2}-\d{2})\s*~\s*\d{4}-(\d{2}-\d{2})$/);
+    if (weekMatch) return `${weekMatch[1]} ~ ${weekMatch[2]}`;
+    return raw;
+  }
+
+  function readoutHtml(key, exp, inc) {
+    const net = inc - exp;
+    const netTone = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : '';
+    const netCls = netTone ? ` class="${netTone}"` : '';
+    return `<span class="ro-key">${escapeHtml(key)}</span>`
+      + `<span class="ro-sep" aria-hidden="true"> · </span>`
+      + `<span class="ro-item">支出 <b class="exp">${escapeHtml(fmtFull(exp))}</b></span>`
+      + `<span class="ro-sep" aria-hidden="true"> · </span>`
+      + `<span class="ro-item">收入 <b class="inc">${escapeHtml(fmtFull(inc))}</b></span>`
+      + `<span class="ro-sep" aria-hidden="true"> · </span>`
+      + `<span class="ro-item">结余 <b${netCls}>${escapeHtml(fmtFull(net, true))}</b></span>`;
+  }
+
+  function positionLocalTip(tip, card, clientX, clientY, isTouch) {
+    const cardRect = card.getBoundingClientRect();
+    const cardW = card.clientWidth || cardRect.width || 320;
+    const cardH = card.clientHeight || cardRect.height || 240;
+    const scaleX = cardW > 0 && cardRect.width > 0 ? cardRect.width / cardW : 1;
+    const scaleY = cardH > 0 && cardRect.height > 0 ? cardRect.height / cardH : 1;
+    const px = (clientX - cardRect.left) / scaleX - (card.clientLeft || 0);
+    const py = (clientY - cardRect.top) / scaleY - (card.clientTop || 0);
+
+    const pad = 8;
+    const gap = isTouch ? 18 : 14;
+    const sideGap = 14;
+    const w = tip.offsetWidth || 164;
+    const h = tip.offsetHeight || 84;
+
+    // 左右翻转 + 夹取在卡片内部
+    let x = px + sideGap;
+    if (x + w > cardW - pad) {
+      x = px - w - sideGap;
+    }
+    const maxX = Math.max(pad, cardW - w - pad);
+    x = Math.min(maxX, Math.max(pad, x));
+
+    // 上下翻转 + 夹取在卡片内部
+    let y = py - h - gap;
+    if (y < pad) {
+      y = py + (isTouch ? 20 : 16);
+    }
+    const maxY = Math.max(pad, cardH - h - pad);
+    y = Math.min(maxY, Math.max(pad, y));
+
+    tip.style.left = Math.round(x) + 'px';
+    tip.style.top = Math.round(y) + 'px';
+  }
+
+  function ensureTrendCardParts(host, st) {
+    const card = (host.closest && host.closest('.card')) || host;
+    card.classList.add('chart-trend-card');
+    st.card = card;
+
+    if (!st.tipEl || !st.tipEl.isConnected || !card.contains(st.tipEl)) {
+      const tip = document.createElement('div');
+      tip.className = 'chart-tip chart-tip-local';
+      tip.setAttribute('role', 'tooltip');
+      tip.setAttribute('aria-hidden', 'true');
+      if (host.id) tip.dataset.for = host.id;
+      card.appendChild(tip);
+      st.tipEl = tip;
+      st.lastTipHtml = '';
+    }
+
+    const head = card.querySelector('.card-head');
+    if (!st.readoutEl || !st.readoutEl.isConnected) {
+      const ro = document.createElement('div');
+      ro.className = 'chart-readout';
+      ro.setAttribute('aria-live', 'polite');
+      ro.setAttribute('aria-atomic', 'true');
+      if (host.id) ro.dataset.for = host.id;
+      if (head) {
+        head.classList.add('has-trend-readout');
+        head.appendChild(ro);
+      } else if (host.parentNode) {
+        host.parentNode.insertBefore(ro, host);
+      }
+      st.readoutEl = ro;
+      st.lastReadoutHtml = '';
+    } else if (head && !head.contains(st.readoutEl)) {
+      head.classList.add('has-trend-readout');
+      head.appendChild(st.readoutEl);
+    }
+  }
+
+  function ensureTrendHost(host) {
+    bindGlobalOnce();
+    let st = trendHosts.get(host);
+    if (st) {
+      ensureTrendCardParts(host, st);
+      registeredTrendHosts.add(host);
+      return st;
+    }
+
+    host.classList.add('chart-trend-host');
+    st = {
+      host,
+      card: null,
+      tipEl: null,
+      readoutEl: null,
+      lastTipHtml: '',
+      lastReadoutHtml: '',
+      lastPoint: null, // 容器坐标系 { x, y, inside }，重绘后自愈使用
+      lastTouch: 0,
+      lastPointerMoveTs: 0,
+      touchTimer: null,
+      active: false,
+      current: null,
+      applyAt: null,
+    };
+    trendHosts.set(host, st);
+    registeredTrendHosts.add(host);
+    ensureTrendCardParts(host, st);
+
+    const recordPoint = (clientX, clientY, inside) => {
+      const rect = host.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const pt = {
+        x: round1(clientX - rect.left),
+        y: round1(clientY - rect.top),
+        inside: !!inside,
+      };
+      st.lastPoint = pt;
+      trendDebug.lastPoint = { x: pt.x, y: pt.y, inside: pt.inside };
+      return pt;
+    };
+
+    const applyAt = (clientX, clientY, isTouch) => {
+      const cur = st.current;
+      if (!cur || !cur.svg || !cur.svg.isConnected) return false;
+      const res = cur.hitAt(clientX, clientY);
+      if (!res) {
+        clearTrendHost(host, false);
+        return false;
+      }
+      hideGlobalTip();
+      hideAllTrendTips(false, host);
+      if (st.touchTimer) {
+        clearTimeout(st.touchTimer);
+        st.touchTimer = null;
+      }
+      if (st.tipEl && st.card) {
+        if (res.html !== st.lastTipHtml) {
+          st.tipEl.innerHTML = res.html;
+          st.lastTipHtml = res.html;
+        }
+        positionLocalTip(st.tipEl, st.card, clientX, clientY, isTouch);
+        st.tipEl.classList.add('is-show');
+        st.tipEl.setAttribute('aria-hidden', 'false');
+      }
+      if (st.readoutEl && res.readout) {
+        if (res.readout !== st.lastReadoutHtml) {
+          st.readoutEl.innerHTML = res.readout;
+          st.lastReadoutHtml = res.readout;
+        }
+        st.readoutEl.classList.add('is-active');
+      }
+      st.active = true;
+      trendDebug.lastIndex = res.index;
+      if (isTouch) {
+        st.touchTimer = setTimeout(() => clearTrendHost(host, false), 1800);
+      }
+      return true;
+    };
+    st.applyAt = applyAt;
+
+    // 监听直接绑在宿主容器上，而不是被替换的 SVG / 透明 rect 热区上：
+    // SVG 重绘时不会丢监听，也规避不同渲染引擎对 SVG <g>/透明 rect 的 pointer-events 差异。
+    host.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (Date.now() - st.lastTouch < 600) return;
+      st.lastPointerMoveTs = performance.now();
+      recordPoint(e.clientX, e.clientY, true);
+      applyAt(e.clientX, e.clientY, false);
+    });
+
+    // 兼容只派发 mousemove 的旧环境或合成事件；正常鼠标移动时已由 pointermove 处理则跳过
+    host.addEventListener('mousemove', (e) => {
+      if (Date.now() - st.lastTouch < 600) return;
+      if (performance.now() - st.lastPointerMoveTs < 40) return;
+      recordPoint(e.clientX, e.clientY, true);
+      applyAt(e.clientX, e.clientY, false);
+    });
+
+    host.addEventListener('pointerdown', (e) => {
+      const isTouch = e.pointerType !== 'mouse';
+      if (isTouch) st.lastTouch = Date.now();
+      recordPoint(e.clientX, e.clientY, !isTouch);
+      applyAt(e.clientX, e.clientY, isTouch);
+    });
+
+    host.addEventListener('pointerleave', (e) => {
+      // 触屏抬指后会紧跟着触发 pointerleave(touch)，不能提前打断 1.8 秒的展示
+      if (e.pointerType === 'touch') return;
+      if (st.lastPoint) {
+        st.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+        trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+      }
+      clearTrendHost(host, false);
+    });
+
+    host.addEventListener('mouseleave', () => {
+      if (Date.now() - st.lastTouch < 600) return;
+      if (st.lastPoint && st.lastPoint.inside) {
+        st.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+        trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: false };
+      }
+      clearTrendHost(host, false);
+    });
+
+    // 桌面点击下钻：保持 opts.onPick 原有语义；触屏 800ms 内只展示数据不跳转
+    host.addEventListener('click', (e) => {
+      const cur = st.current;
+      if (!cur || !cur.onPick || !cur.svg || !cur.svg.isConnected) return;
+      if (Date.now() - st.lastTouch < 800) return;
+      const res = cur.hitAt(e.clientX, e.clientY);
+      if (!res || !res.pick) return;
+      try {
+        cur.onPick(res.pick, e);
+      } catch (_) {
+        // 下钻失败不影响图表交互，不输出 console 噪音
+      }
+    });
+
+    return st;
+  }
+
+  /* 分组柱状图：支出 / 收入（支持按天 / 按周 / 按月） */
   function trend(host, items, opts) {
     if (!host) return;
-    resetHostTip(host);
-    if (!items || !items.length) return empty(host);
+    const st = ensureTrendHost(host);
+    // 先清理旧高亮与旧提示，但保留 st.lastPoint 以便重绘完成后立刻自愈
+    clearTrendHost(host, false);
+    if (!items || !items.length) {
+      st.current = null;
+      host.removeAttribute('data-chart-ready');
+      if (st.readoutEl) {
+        st.readoutEl.textContent = '暂无数据';
+        st.lastReadoutHtml = '';
+        st.readoutEl.classList.remove('is-active');
+      }
+      return empty(host);
+    }
+
     const width = Math.max(host.clientWidth || 520, 280);
     const height = (opts && opts.height) || 220;
     const padL = 34, padR = 8, padT = 14, padB = 24;
@@ -346,21 +680,32 @@
     const innerH = height - padT - padB;
     const max = Math.max(1, ...items.map((d) => Math.max(Number(d.expense) || 0, Number(d.income) || 0)));
     const step = innerW / items.length;
-    const barW = Math.min(13, step * 0.3);
+    const barW = Math.max(2, Math.min(13, step * 0.3));
     const last = items[items.length - 1] || {};
     const lastExp = (Number(last.expense) || 0).toFixed(2);
     const lastInc = (Number(last.income) || 0).toFixed(2);
-    const aria = last.month
-      ? `近 ${items.length} 个月收支趋势，${last.month} 支出 ${lastExp} 元、收入 ${lastInc} 元`
-      : `近 ${items.length} 个月收支趋势`;
+    const lastLabel = last.title || last.month || last.label || '';
+    const aria = lastLabel
+      ? `收支趋势，共 ${items.length} 项，最新 ${lastLabel} 支出 ${lastExp} 元、收入 ${lastInc} 元`
+      : `收支趋势，共 ${items.length} 项`;
     const s = svg(width, height, aria);
+    s.setAttribute('class', 'chart-svg chart-svg-trend');
+
     for (let i = 0; i <= 3; i++) {
       const y = padT + (innerH * i) / 3;
       el('line', { x1: padL, y1: y, x2: width - padR, y2: y, stroke: css('--line', '#242a33'), 'stroke-width': '1' }, s);
       const t = el('text', { x: 4, y: y + 4, fill: css('--muted', '#8b94a3'), 'font-size': '10' }, s);
       t.textContent = money(max * (1 - i / 3));
     }
+
+    // 悬停竖直参考线，放在柱体底层避免遮挡高亮柱
+    const guide = el('g', { class: 'chart-guide' }, s);
+    const cross = el('line', {
+      x1: 0, y1: padT, x2: 0, y2: padT + innerH, class: 'chart-crosshair',
+    }, guide);
+
     const cols = [];
+    const labelGap = Math.max(1, Math.ceil(items.length / Math.max(2, Math.floor(innerW / 46))));
     items.forEach((d, i) => {
       const cx = padL + step * i + step / 2;
       const eH = Math.max(2, (Number(d.expense) || 0) / max * innerH);
@@ -381,7 +726,6 @@
         bars.push(ri);
       }
       // 标签按可用宽度抽稀：30 天/13 周的横轴不会糊成一团
-      const labelGap = Math.max(1, Math.ceil(items.length / Math.max(2, Math.floor(innerW / 46))));
       const showLabel = i % labelGap === 0 || i === items.length - 1;
       const label = el('text', {
         x: cx, y: height - 6, 'text-anchor': 'middle',
@@ -389,37 +733,36 @@
         opacity: showLabel ? '1' : '0',
       }, s);
       label.textContent = d.label != null ? String(d.label) : String(d.month || '').slice(2).replace('-', '/');
-      cols.push({ bars, label, showLabel });
+      cols.push({ cx, bars, label, showLabel });
     });
 
-    const hits = el('g', { class: 'chart-hits' }, s);
-    el('rect', { x: 0, y: padT, width, height: height - padT, fill: 'transparent', class: 'chart-hit' }, hits);
-    items.forEach((_, i) => {
-      el('rect', {
-        x: padL + step * i,
-        y: padT,
-        width: step + (i < items.length - 1 ? 0.5 : 0),
-        height: height - padT,
-        fill: 'transparent',
-        class: 'chart-hit',
-      }, hits);
-    });
+    const totalExp = items.reduce((sum, d) => sum + (Number(d.expense) || 0), 0);
+    const totalInc = items.reduce((sum, d) => sum + (Number(d.income) || 0), 0);
+    const headTitleEl = st.card ? st.card.querySelector('.card-head h2') : null;
+    const headTitle = headTitleEl ? headTitleEl.textContent.trim() : '';
+    const summaryKey = (opts && opts.summaryLabel)
+      || (headTitle ? headTitle.replace(/趋势$/, '') + '汇总' : '汇总');
+    const summaryHtml = readoutHtml(summaryKey, totalExp, totalInc);
 
     let hotIdx = -1;
     let hotHtml = '';
-    const clear = () => {
-      if (hotIdx === -1) return;
+    let hotReadout = '';
+    const clearVisual = () => {
       hotIdx = -1;
       hotHtml = '';
+      hotReadout = '';
+      guide.classList.remove('is-show');
+      cross.classList.remove('is-show');
       cols.forEach((c) => {
         c.bars.forEach((b) => b.classList.remove('is-hot', 'is-dim'));
         c.label.classList.remove('is-hot');
+        c.label.setAttribute('opacity', c.showLabel ? '1' : '0');
       });
     };
 
-    bindInteractive(s, hits, (e) => {
-      const p = svgPoint(s, e, width, height);
-      if (!p || p.y > height + 2) return null;
+    const hitAt = (clientX, clientY) => {
+      const p = svgPoint(s, { clientX, clientY }, width, height);
+      if (!p || p.x < -2 || p.x > width + 2 || p.y < -2 || p.y > height + 2) return null;
       const idx = Math.max(0, Math.min(items.length - 1, Math.floor((p.x - padL) / step)));
       const d = items[idx] || {};
       const exp = Number(d.expense) || 0;
@@ -427,6 +770,12 @@
       const net = inc - exp;
       if (idx !== hotIdx) {
         hotIdx = idx;
+        const hotCx = cols[idx].cx;
+        const cxStr = hotCx.toFixed(1);
+        cross.setAttribute('x1', cxStr);
+        cross.setAttribute('x2', cxStr);
+        guide.classList.add('is-show');
+        cross.classList.add('is-show');
         cols.forEach((c, j) => {
           const hot = j === idx;
           c.bars.forEach((b) => {
@@ -434,7 +783,9 @@
             b.classList.toggle('is-dim', !hot);
           });
           c.label.classList.toggle('is-hot', hot);
-          c.label.setAttribute('opacity', hot || c.showLabel ? '1' : '0');
+          // 悬停列横轴标签强制显示；与悬停标签距离过近的抽稀邻居暂时让位，避免重叠
+          const show = hot || (c.showLabel && Math.abs(c.cx - hotCx) >= 38);
+          c.label.setAttribute('opacity', show ? '1' : '0');
         });
         const netTone = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : '';
         const netDot = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : 'muted';
@@ -443,12 +794,80 @@
           { dot: 'inc', label: '收入', value: fmtFull(inc) },
           { dot: netDot, label: '结余', value: fmtFull(net, true), tone: netTone, sep: true },
         ]);
+        hotReadout = readoutHtml(shortReadoutKey(d), exp, inc);
       }
-      return { html: hotHtml, pick: { type: 'range', month: d.month, label: d.label || d.month, since: d.since, until: d.until, expense: exp, income: inc, net } };
-    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
+      return {
+        index: idx,
+        html: hotHtml,
+        readout: hotReadout,
+        pick: { type: 'range', month: d.month, label: d.label || d.month, since: d.since, until: d.until, expense: exp, income: inc, net },
+      };
+    };
 
     host.innerHTML = '';
     host.appendChild(s);
+    if (st.card === host && st.tipEl && !host.contains(st.tipEl)) {
+      host.appendChild(st.tipEl);
+    }
+    st.current = {
+      svg: s,
+      width,
+      height,
+      items,
+      summaryHtml,
+      hitAt,
+      clearVisual,
+      onPick: (opts && opts.onPick) ? ((pick, evt) => opts.onPick(pick, evt)) : null,
+    };
+
+    trendDebug.renders += 1;
+    host.setAttribute('data-chart-ready', '1');
+
+    /* 为什么这样能修掉「指针不动就不出数据」的问题：
+       切到「近一月」等异步档位后，host.innerHTML='' 会整颗替换 SVG，而浏览器不会对
+       已经静止停留在容器内的鼠标补发新的 mousemove/pointermove；旧实现又把监听绑在
+       被删掉的 SVG 热区上，导致直到移出去再移回来才有反应。
+       现在监听常驻宿主容器并持续记录容器坐标系下的 st.lastPoint，重绘一完成如果指针
+       仍在容器范围内，立即按旧坐标换算并触发一次命中，无需移动鼠标即可直接出 tooltip 与读数。 */
+    let healed = false;
+    const hostRect = host.getBoundingClientRect();
+    if (hostRect.width > 0 && hostRect.height > 0) {
+      let healX = null;
+      let healY = null;
+      if (st.lastPoint && st.lastPoint.inside
+          && st.lastPoint.x >= 0 && st.lastPoint.x <= hostRect.width
+          && st.lastPoint.y >= 0 && st.lastPoint.y <= hostRect.height) {
+        healX = hostRect.left + st.lastPoint.x;
+        healY = hostRect.top + st.lastPoint.y;
+      } else if (!st.lastPoint && lastGlobalPointer
+          && lastGlobalPointer.clientX >= hostRect.left && lastGlobalPointer.clientX <= hostRect.right
+          && lastGlobalPointer.clientY >= hostRect.top && lastGlobalPointer.clientY <= hostRect.bottom) {
+        const topEl = document.elementFromPoint
+          ? document.elementFromPoint(lastGlobalPointer.clientX, lastGlobalPointer.clientY)
+          : null;
+        if (!topEl || host.contains(topEl)) {
+          healX = lastGlobalPointer.clientX;
+          healY = lastGlobalPointer.clientY;
+          st.lastPoint = {
+            x: round1(healX - hostRect.left),
+            y: round1(healY - hostRect.top),
+            inside: true,
+          };
+          trendDebug.lastPoint = { x: st.lastPoint.x, y: st.lastPoint.y, inside: true };
+        }
+      }
+      if (healX != null && healY != null) {
+        healed = st.applyAt(healX, healY, false);
+      }
+    }
+    if (!healed) {
+      trendDebug.lastIndex = -1;
+      if (st.readoutEl) {
+        st.readoutEl.innerHTML = summaryHtml;
+        st.lastReadoutHtml = summaryHtml;
+        st.readoutEl.classList.remove('is-active');
+      }
+    }
   }
 
   /* 环形图 */
@@ -801,5 +1220,5 @@
     host.appendChild(s);
   }
 
-  window.Charts = { spark, trend, donut, bars, week, pace, money, fmtFull, escapeHtml, hideTip };
+  window.Charts = { spark, trend, donut, bars, week, pace, money, fmtFull, escapeHtml, hideTip, __debug: trendDebug };
 })();

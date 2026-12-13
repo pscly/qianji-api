@@ -20,8 +20,9 @@ function ok(c, name, extra) {
   page.on('pageerror', (e) => errs.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
 
+  // 趋势卡 4.6.1 起用卡内 .chart-tip-local；其它图仍用全局 #chart-tip
   const tip = () => page.evaluate(() => {
-    const t = document.querySelector('#chart-tip');
+    const t = document.querySelector('.chart-tip-local.is-show') || document.querySelector('#chart-tip.is-show') || document.querySelector('#chart-tip');
     if (!t) return { text: '', visible: false, pinned: false };
     return {
       text: t.innerText.replace(/\s+/g, ' ').trim(),
@@ -47,7 +48,7 @@ function ok(c, name, extra) {
   ok(await hover('#ovTrend svg', 0.55, 0.6), '趋势图可悬停');
   let t = await tip();
   ok(t.visible && /支出/.test(t.text) && /¥/.test(t.text), '趋势图显示支出金额', JSON.stringify(t));
-  const cursor = await page.evaluate(() => getComputedStyle(document.querySelector('#ovTrend .chart-hit')).cursor);
+  const cursor = await page.evaluate(() => getComputedStyle(document.querySelector('#ovTrend')).cursor);
   ok(cursor === 'pointer', '图表热区鼠标手型', cursor);
 
   /* 边缘悬停：坐标轴标签附近也要有数据（整块 svg 可交互） */
@@ -83,7 +84,7 @@ function ok(c, name, extra) {
     since: document.querySelector('#fSince').value,
     until: document.querySelector('#fUntil').value,
     rows: document.querySelectorAll('#billBody tr').length,
-    tip: document.querySelector('#chart-tip')?.classList.contains('is-show'),
+    tip: !!(document.querySelector('.chart-tip-local.is-show') || document.querySelector('#chart-tip.is-show')),
   }));
   ok(drill.bills, '点趋势柱切到账单页');
   ok(/^\d{4}-\d{2}-01$/.test(drill.since) && /^\d{4}-\d{2}-\d{2}$/.test(drill.until), '自动带上整月日期筛选', JSON.stringify(drill));

@@ -3464,3 +3464,206 @@ svg.chart-svg .chart-hit-donut .chart-hit-ring { pointer-events: stroke; }
   .trend-head-right { width: 100%; justify-content: space-between; }
   .seg-sm button { padding: 0 8px; font-size: 10.5px; }
 }
+
+/* ---------- 趋势卡交互鲁棒性（卡内浮动 tooltip + 常驻读数行 + 竖直参考线） ---------- */
+.card.chart-trend-card {
+  position: relative;
+}
+.chart-trend-host {
+  position: relative;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+svg.chart-svg-trend {
+  pointer-events: auto;
+  cursor: pointer;
+}
+svg.chart-svg-trend * {
+  pointer-events: none;
+}
+.chart-trend-host svg.chart-svg-trend rect.chart-bar.is-hot {
+  opacity: 1;
+  filter: brightness(1.12) saturate(1.08);
+}
+.chart-trend-host svg.chart-svg-trend rect.chart-bar.is-dim {
+  opacity: 0.45;
+}
+svg.chart-svg-trend .chart-x.is-hot {
+  opacity: 1 !important;
+  fill: var(--text);
+  font-weight: 700;
+}
+svg.chart-svg-trend .chart-crosshair {
+  stroke: var(--muted);
+  stroke-opacity: 0.65;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.card-head.has-trend-readout {
+  flex-wrap: wrap;
+  row-gap: var(--s-2);
+}
+.chart-readout {
+  order: 3;
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease);
+}
+.chart-readout.is-active {
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+.chart-readout .ro-key {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chart-readout.is-active .ro-key {
+  color: var(--accent);
+}
+.chart-readout .ro-sep {
+  color: var(--muted);
+  opacity: 0.65;
+}
+.chart-readout .ro-item {
+  white-space: nowrap;
+}
+.chart-readout .ro-item b {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.chart-readout .ro-item b.exp {
+  color: var(--expense);
+}
+.chart-readout .ro-item b.inc {
+  color: var(--income);
+}
+
+.chart-tip-local {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 30;
+  pointer-events: none;
+  width: max-content;
+  min-width: 148px;
+  max-width: min(248px, calc(100% - 16px));
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-solid);
+  background: color-mix(in srgb, var(--panel-solid) 90%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--shadow-hover);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate3d(0, 4px, 0);
+  transition: opacity 120ms var(--ease), transform 120ms var(--ease), visibility 0s linear 120ms;
+  will-change: opacity, transform;
+}
+.chart-tip-local.is-show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 120ms var(--ease), transform 120ms var(--ease), visibility 0s linear 0s;
+}
+.chart-tip-local .tip-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.chart-tip-local .tip-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-tip-local .tip-rows {
+  display: grid;
+  gap: 3px;
+}
+.chart-tip-local .tip-rows > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.chart-tip-local .tip-rows > span.tip-sep {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.chart-tip-local .tip-rows b {
+  margin-left: auto;
+  padding-left: 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip-local .tip-rows b.exp { color: var(--expense); }
+.chart-tip-local .tip-rows b.inc { color: var(--income); }
+.chart-tip-local .tip-rows b.warn { color: var(--warn); }
+.chart-tip-local .tip-rows b.accent { color: var(--accent); }
+.chart-tip-local .tip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 7px;
+  background: var(--accent);
+}
+.chart-tip-local .tip-dot.exp { background: var(--expense); }
+.chart-tip-local .tip-dot.inc { background: var(--income); }
+.chart-tip-local .tip-dot.accent { background: var(--accent); }
+.chart-tip-local .tip-dot.warn { background: var(--warn); }
+.chart-tip-local .tip-dot.muted { background: var(--muted); }
+
+@media (prefers-reduced-transparency: reduce) {
+  .chart-tip-local {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--panel-solid);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-tip-local,
+  .chart-tip-local.is-show,
+  .chart-readout {
+    transition: none !important;
+  }
+  .chart-tip-local,
+  .chart-tip-local.is-show {
+    transform: none;
+  }
+}

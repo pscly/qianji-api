@@ -652,11 +652,16 @@
     return { since: isoOf(start), until: isoOf(end) };
   }
 
+  let trendRenderToken = 0;
+
   function renderTrend(months) {
+    // 递增 token 去竞态：连续切档或概览重新加载并发触发时，旧的 stats/daily 异步回调直接丢弃，不覆盖新图
+    const token = ++trendRenderToken;
     const span = TREND_META[state.trendSpan] ? state.trendSpan : 'year';
     const meta = TREND_META[span];
     const title = $('#ovTrendTitle');
     const sub = $('#ovTrendSub');
+    const host = $('#ovTrend');
     if (title) title.textContent = meta.title;
     if (sub) sub.textContent = meta.sub;
     $$('#ovTrendRange button').forEach((b) => {
@@ -665,7 +670,8 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     if (span === 'year') {
-      const items = (months || []).map((m) => {
+      const src = Array.isArray(months) ? months : ((state.overview && state.overview._months) || []);
+      const items = src.map((m) => {
         const b = monthBounds(m.month) || {};
         return {
           label: String(m.month || '').slice(2).replace('-', '/'),
@@ -677,7 +683,7 @@
           until: b.until,
         };
       });
-      Charts.trend($('#ovTrend'), items, { onPick: trendPick });
+      Charts.trend(host, items, { onPick: trendPick });
       return;
     }
     // 按天取数，再视需要聚合成周
@@ -686,6 +692,7 @@
     api('/api/v1/stats/daily?since=' + range.since + '&until=' + range.until
       + (book != null ? '&book_id=' + book : ''))
       .then((r) => {
+        if (token !== trendRenderToken) return;
         const byDay = {};
         (r.items || []).forEach((d) => { byDay[String(d.date)] = d; });
         const items = [];
@@ -736,10 +743,15 @@
             start.setDate(start.getDate() + 7);
           }
         }
-        Charts.trend($('#ovTrend'), items, { onPick: trendPick });
+        Charts.trend(host, items, { onPick: trendPick });
       })
       .catch(() => {
-        $('#ovTrend').innerHTML = '<div class="chart-empty">趋势数据加载失败</div>';
+        if (token !== trendRenderToken) return;
+        if (host) {
+          host.removeAttribute('data-chart-ready');
+          host.innerHTML = '<div class="chart-empty">趋势数据加载失败</div>';
+        }
+        window.Charts && window.Charts.hideTip();
       });
   }
 
@@ -1605,8 +1617,9 @@
       state.trendSpan = span;
       localStorage.setItem('qj-trend-span', span);
       const months = ((state.overview && state.overview._months) || []);
-      renderTrend(months);
+      // 先清理旧提示再渲染，避免同步切回「近 12 月」后把重绘自愈出来的 tooltip 误隐藏
       window.Charts && window.Charts.hideTip();
+      renderTrend(months);
     }));
     $('#ovMonth').addEventListener('change', () => {
       const m = $('#ovMonth').value;

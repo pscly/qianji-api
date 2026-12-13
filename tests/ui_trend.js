@@ -20,8 +20,8 @@ function ok(c, name, extra) {
   page.on('pageerror', (e) => errs.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   const tip = () => page.evaluate(() => {
-    const t = document.querySelector('#chart-tip');
-    return t ? { text: t.innerText.replace(/\s+/g, ' ').trim(), visible: t.classList.contains('is-show') } : { text: '', visible: false };
+    const t = document.querySelector('.chart-tip-local.is-show') || document.querySelector('#chart-tip.is-show');
+    return t ? { text: t.innerText.replace(/\s+/g, ' ').trim(), visible: true } : { text: '', visible: false };
   });
 
   await page.goto(BASE + '/', { waitUntil: 'networkidle' });
