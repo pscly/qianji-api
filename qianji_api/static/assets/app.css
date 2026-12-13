@@ -3738,3 +3738,41 @@ svg.chart-svg-donut circle.chart-arc.is-hot {
   .trend-head-right { row-gap: 6px; }
   .seg-gran button { padding: 0 7px; }
 }
+
+/* ============================================================
+   图表卡：悬停绝不改变布局
+   历史问题：读数行文本长度不同会换行 → 卡片高度变化 → 图表跟着上下位移
+   → 指针相对图表的位置改变 → 命中另一个数据点 → 文本再变 → 来回抽搐。
+   这里把读数行锁成单行固定高度，并让含图表的卡片不参与 hover 抬升。
+   ============================================================ */
+.chart-readout {
+  height: 28px;
+  min-height: 28px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  align-content: center;
+  contain: layout paint style;
+  pointer-events: none; /* 读数行不参与命中，避免和图表互相触发 hover */
+}
+.chart-readout > * { flex: 0 0 auto; }
+.chart-readout .ro-key {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-head.has-trend-readout { align-items: flex-start; }
+
+/* 含图表的卡片：不做 hover 上浮，避免图表在指针下位移引发抖动。
+   旧规则 `.view .card:not(...):hover` 特异性更高（6 个类级），这里必须 !important 才能真正压住；
+   上浮只是装饰，指针在图表上时它反而是抖动的来源。 */
+.view .card:hover:has(.chart-trend-host),
+.view .card:hover:has(> .card-head > .chart-readout),
+.card.hero:hover {
+  transform: none !important;
+}
+
+/* 图表容器自身也不做任何 transform / filter 过渡，杜绝指针下的重排 */
+.chart-trend-host { contain: layout paint style; }
+.chart-trend-host svg { will-change: auto; }

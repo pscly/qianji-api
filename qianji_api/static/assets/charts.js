@@ -704,12 +704,26 @@
 
     // 监听直接绑在宿主容器上，而不是被替换的 SVG / 透明 rect 热区上：
     // SVG 重绘时不会丢监听，也规避不同渲染引擎对 SVG <g>/透明 rect 的 pointer-events 差异。
+    // 高频鼠标（1000Hz）每帧会送多枚 pointermove：只在下一帧算一次，
+    // 避免几十次命中测试/类切换叠在同一帧里造成画面抖。
+    let rafPending = false;
+    let rafX = 0;
+    let rafY = 0;
+    const flushMove = () => {
+      rafPending = false;
+      if (!host.isConnected) return;
+      recordPoint(rafX, rafY, true);
+      applyAt(rafX, rafY, false);
+    };
     host.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
       if (Date.now() - st.lastTouch < 600) return;
       st.lastPointerMoveTs = performance.now();
-      recordPoint(e.clientX, e.clientY, true);
-      applyAt(e.clientX, e.clientY, false);
+      rafX = e.clientX;
+      rafY = e.clientY;
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(flushMove);
     });
 
     // 兼容只派发 mousemove 的旧环境或合成事件；正常鼠标移动时已由 pointermove 处理则跳过
@@ -1027,7 +1041,10 @@
       const dx = p.x - c;
       const dy = p.y - c;
       const dist = Math.hypot(dx, dy);
-      const inRing = dist >= r - stroke / 2 - 5 && dist <= r + stroke / 2 + 5;
+      // 滞回：当前已选中某个扇区时把判定带放宽 6px，指针在边界抖动时不会反复进出，
+      // 也就不会出现「高亮闪一下又回去」的抽搐感。
+      const slack = hotIdx >= 0 ? 11 : 5;
+      const inRing = dist >= r - stroke / 2 - slack && dist <= r + stroke / 2 + slack;
       let idx = -1;
       if (inRing) {
         let angle = Math.atan2(dy, dx) + Math.PI / 2;
