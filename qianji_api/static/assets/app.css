@@ -3310,3 +3310,34 @@ svg.chart-svg .chart-guide.is-over .chart-dot {
   animation: pulse 1.2s infinite;
 }
 @media (max-width: 900px) { .ai-jump { bottom: 84px; right: 12px; } }
+
+/* ---------- 图表点击：固定与下钻 ---------- */
+svg.chart-svg .chart-hit-ring { pointer-events: stroke; cursor: pointer; }
+svg.chart-svg .chart-hit { cursor: pointer; }
+svg.chart-svg .chart-bar.is-picked {
+  opacity: 1;
+  filter: brightness(1.18) saturate(1.12) drop-shadow(0 0 5px rgba(255, 255, 255, 0.28));
+}
+svg.chart-svg .chart-arc.is-picked {
+  stroke-width: 22px;
+  opacity: 1;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.3));
+}
+svg.chart-svg .chart-x.is-picked { fill: var(--text); font-weight: 700; }
+#chart-tip.is-pinned {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 18px 40px -22px rgba(0, 0, 0, 0.9);
+}
+#chart-tip.is-pinned::after {
+  content: "已固定 · 点图表外取消";
+  display: block;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* 环形图整块热区：组本身可点，中心矩形也必须能命中（覆盖旧的 stroke 规则） */
+svg.chart-svg .chart-hit-donut { pointer-events: all; cursor: pointer; }
+svg.chart-svg .chart-hit-donut rect { pointer-events: all; }
+svg.chart-svg .chart-hit-donut .chart-hit-ring { pointer-events: stroke; }

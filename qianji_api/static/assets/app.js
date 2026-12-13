@@ -73,6 +73,7 @@
     budgetMonths: [],
     auditPage: 0,
     loaded: {},
+    ovMonth: null,
   };
 
   /* ================= API ================= */
@@ -313,6 +314,56 @@
     ovMonth.innerHTML = months.map((m) => `<option value="${m}">${m.replace('-', ' 年 ')} 月</option>`).join('');
   }
 
+  /* ---------- 图表点击下钻 ---------- */
+  function gotoBills(opts) {
+    const o = opts || {};
+    setView('bills');
+    const card = $('#filtersCard');
+    if (card) card.hidden = false;
+    $('#btnAdvanced') && $('#btnAdvanced').classList.add('on');
+    $('#fSince').value = o.since || '';
+    $('#fUntil').value = o.until || '';
+    $('#fCate').value = o.cateid != null ? String(o.cateid) : '';
+    $('#fQ').value = '';
+    state.range = '';
+    state.page = 0;
+    $$('#quickRow .chip[data-range]').forEach((c) => c.classList.remove('on'));
+    loadBills();
+    window.Charts && window.Charts.hideTip();
+    if (o.note) toast(o.note, 'ok');
+  }
+
+  function monthBounds(month) {
+    const m = String(month || '').match(/^(\d{4})-(\d{1,2})$/);
+    if (!m) return null;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const last = new Date(y, mo, 0).getDate();
+    return { since: `${y}-${pad(mo)}-01`, until: `${y}-${pad(mo)}-${pad(last)}` };
+  }
+
+  function drillMonth(month) {
+    const b = monthBounds(month);
+    if (!b) return;
+    gotoBills({ since: b.since, until: b.until, note: `已切到账单：${month}` });
+  }
+
+  function drillCategory(item, month) {
+    const b = monthBounds(month);
+    const cateid = item && item.cateid != null ? item.cateid : null;
+    gotoBills({
+      since: b ? b.since : '',
+      until: b ? b.until : '',
+      cateid,
+      note: cateid != null ? `已按分类「${item.name || ''}」筛选` : '已切到账单',
+    });
+  }
+
+  function drillDay(year, month, day) {
+    const d = `${year}-${pad(month)}-${pad(day)}`;
+    gotoBills({ since: d, until: d, note: `已切到 ${d} 的账单` });
+  }
+
   /* ================= 概览 ================= */
   async function renderOverview(lazy) {
     if (lazy) return loadOverview();
@@ -379,9 +430,19 @@
         $('#ovBudgetLine').hidden = true;
       }
 
-      Charts.trend($('#ovTrend'), months);
+      const ovMonth = $('#ovMonth').value || monthKey();
+      state.ovMonth = ovMonth;
+      Charts.trend($('#ovTrend'), months, {
+        onPick: (p) => drillMonth(p.month),
+      });
       const catItems = (cats.items || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0).slice(0, 8);
-      Charts.donut($('#ovDonut'), catItems, { size: 180 });
+      Charts.donut($('#ovDonut'), catItems, {
+        size: 180,
+        onPick: (p) => {
+          if (p.type === 'total') drillMonth(state.ovMonth || monthKey());
+          else drillCategory(p.item, state.ovMonth || monthKey());
+        },
+      });
       $('#ovCatLegend').innerHTML = catItems.length
         ? catItems.slice(0, 6).map((c, i) => `<li><i class="dot c${i % 8}"></i><span>${esc(c.name)}</span><b>${yuan(c.amount)}</b></li>`).join('')
         : '<li class="muted">本月还没有支出记录</li>';
@@ -625,8 +686,10 @@
 
       const funds = (bal.funds || []).concat(bal.credits || []);
       Charts.bars($('#assetBars'), funds.map((a) => ({ name: a.name, amount: a.money })), { tone: 'brand' });
-      Charts.week($('#weekChart'), (week.items || []).map((d) => ({ name: d.name, amount: d.expense })));
-      Charts.trend($('#anTrend'), trend.items || []);
+      Charts.week($('#weekChart'), (week.items || []).map((d) => ({ name: d.name, amount: d.expense })), {
+        onPick: () => {}, // 星期没有对应筛选接口：点击只做固定高亮
+      });
+      Charts.trend($('#anTrend'), trend.items || [], { onPick: (p) => drillMonth(p.month) });
     } catch (e) {
       if (e.status === 401) { showGate({}); return; }
       toast('分析加载失败：' + e.message, 'err');
@@ -725,7 +788,11 @@
         badge.textContent = '本月未设预算';
         badge.className = 'pace-badge';
       }
-      Charts.pace($('#paceChart'), { cum, budget: budgetTotal });
+      Charts.pace($('#paceChart'), {
+        cum,
+        budget: budgetTotal,
+        onPick: (p) => drillDay(year, month, p.day),
+      });
     } catch (e) {
       $('#paceChart').innerHTML = `<div class="chart-empty">节奏数据加载失败：${esc(e.message)}</div>`;
     }
@@ -1236,7 +1303,14 @@
         $('#ovNet').textContent = signed(r.net);
         $('#ovCount').textContent = (r.count || 0) + ' 笔';
         const mc = (r.by_category || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0);
-        Charts.donut($('#ovDonut'), mc.slice(0, 8), { size: 180 });
+        state.ovMonth = m;
+        Charts.donut($('#ovDonut'), mc.slice(0, 8), {
+          size: 180,
+          onPick: (p) => {
+            if (p.type === 'total') drillMonth(m);
+            else drillCategory(p.item, m);
+          },
+        });
         $('#ovCatHint').textContent = m.replace('-', ' 年 ') + ' 月分类占比';
         $('#ovCatLegend').innerHTML = mc.slice(0, 6).map((c, i) =>
           `<li><i class="dot c${i % 8}"></i><span>${esc(c.name)}</span><b>${yuan(c.amount)}</b></li>`).join('');

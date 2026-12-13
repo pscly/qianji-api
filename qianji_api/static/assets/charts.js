@@ -100,7 +100,7 @@
     }
     activeSvg = null;
     if (tipEl) {
-      tipEl.classList.remove('is-show');
+      tipEl.classList.remove('is-show', 'is-pinned');
       tipEl.setAttribute('aria-hidden', 'true');
     }
   }
@@ -187,9 +187,14 @@
     };
   }
 
-  function bindInteractive(svgEl, hitTarget, onPoint, onClear) {
+  function bindInteractive(svgEl, hitTarget, onPoint, onClear, onPick) {
     bindGlobalOnce();
     let lastTouch = 0;
+    let pinned = false;
+    const clearAll = () => {
+      pinned = false;
+      onClear();
+    };
 
     function handle(e, isTouch) {
       const res = onPoint(e);
@@ -198,7 +203,7 @@
         else onClear();
         return;
       }
-      showTip(svgEl, onClear, res.html, e.clientX, e.clientY, isTouch);
+      showTip(svgEl, clearAll, res.html, e.clientX, e.clientY, isTouch);
     }
 
     hitTarget.addEventListener('mousemove', (e) => {
@@ -213,12 +218,31 @@
     });
 
     const leave = () => {
+      if (pinned) return; // 点击固定后，鼠标移开也保留
       if (Date.now() - lastTouch < 600) return;
       if (activeSvg === svgEl) hideTip();
       else onClear();
     };
     hitTarget.addEventListener('mouseleave', leave);
     svgEl.addEventListener('mouseleave', leave);
+
+    // 点击：桌面端固定 tooltip 并触发下钻；触屏只保留数据，不跳转
+    svgEl.addEventListener('click', (e) => {
+      if (!onPick) return;
+      if (Date.now() - lastTouch < 800) return;
+      const res = onPoint(e);
+      if (!res || !res.pick) return;
+      pinned = true;
+      showTip(svgEl, clearAll, res.html, e.clientX, e.clientY, false);
+      const tip = getTip();
+      tip.classList.add('is-pinned');
+      try {
+        onPick(res.pick, e);
+      } catch (err) {
+        // 下钻失败不能影响图表
+        if (window.console && console.warn) console.warn('chart pick failed', err);
+      }
+    });
   }
 
   function empty(host, text) {
@@ -302,8 +326,9 @@
           : `第 ${idx + 1} 个点`;
         hotHtml = tipHtml(label, [{ dot: 'accent', label: unit === '$' ? '消耗' : '金额', value: fmtFull(series[idx], false, unit) }]);
       }
-      return { html: hotHtml };
-    }, clear);
+      const lbl = labels && labels[idx] != null ? String(labels[idx]) : `第 ${idx + 1} 个点`;
+      return { html: hotHtml, pick: { type: 'point', index: idx, label: lbl, value: series[idx] } };
+    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';
     host.appendChild(s);
@@ -391,6 +416,10 @@
       const p = svgPoint(s, e, width, height);
       if (!p || p.x < padL || p.x > width - padR || p.y < padT || p.y > padT + innerH) return null;
       const idx = Math.max(0, Math.min(items.length - 1, Math.floor((p.x - padL) / step)));
+      const d = items[idx] || {};
+      const exp = Number(d.expense) || 0;
+      const inc = Number(d.income) || 0;
+      const net = inc - exp;
       if (idx !== hotIdx) {
         hotIdx = idx;
         cols.forEach((c, j) => {
@@ -401,10 +430,6 @@
           });
           c.label.classList.toggle('is-hot', hot);
         });
-        const d = items[idx];
-        const exp = Number(d.expense) || 0;
-        const inc = Number(d.income) || 0;
-        const net = inc - exp;
         const netTone = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : '';
         const netDot = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : 'muted';
         hotHtml = tipHtml(String(d.month || ''), [
@@ -413,8 +438,8 @@
           { dot: netDot, label: '结余', value: fmtFull(net, true), tone: netTone, sep: true },
         ]);
       }
-      return { html: hotHtml };
-    }, clear);
+      return { html: hotHtml, pick: { type: 'month', month: d.month, expense: exp, income: inc, net } };
+    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';
     host.appendChild(s);
@@ -468,19 +493,23 @@
     const t2 = el('text', { x: c, y: c + 16, 'text-anchor': 'middle', fill: css('--muted', '#8b94a3'), 'font-size': '10' }, s);
     t2.textContent = '合计';
 
-    const hitPad = 5;
-    const hit = el('circle', {
+    // 整块 svg 都可交互：环带 → 具体分类；中心与空白 → 本月合计
+    const hit = el('g', { class: 'chart-hit chart-hit-donut' }, s);
+    el('rect', { x: 0, y: 0, width: size, height: size, fill: 'transparent' }, hit);
+    el('circle', {
       cx: c, cy: c, r, fill: 'none', stroke: 'transparent',
-      'stroke-width': stroke + hitPad * 2, class: 'chart-hit chart-hit-donut',
-    }, s);
+      'stroke-width': stroke + 10, class: 'chart-hit-ring',
+    }, hit);
 
     let hotIdx = -1;
     let hotHtml = '';
+    let hotPick = null;
     const clear = () => {
       if (hotIdx === -1) return;
       hotIdx = -1;
       hotHtml = '';
-      slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim'));
+      hotPick = null;
+      slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim', 'is-picked'));
     };
 
     bindInteractive(s, hit, (e) => {
@@ -490,23 +519,35 @@
       const dx = p.x - c;
       const dy = p.y - c;
       const dist = Math.hypot(dx, dy);
-      if (dist < r - stroke / 2 - hitPad || dist > r + stroke / 2 + hitPad) return null;
-      let angle = Math.atan2(dy, dx) + Math.PI / 2;
-      if (angle < 0) angle += Math.PI * 2;
-      const pos = angle / (Math.PI * 2);
+      const inRing = dist >= r - stroke / 2 - 5 && dist <= r + stroke / 2 + 5;
       let idx = -1;
-      let lastPosIdx = -1;
-      for (let i = 0; i < slices.length; i++) {
-        if (slices[i].frac > 0) {
-          lastPosIdx = i;
-          if (pos >= slices[i].start && pos < slices[i].end) {
-            idx = i;
-            break;
+      if (inRing) {
+        let angle = Math.atan2(dy, dx) + Math.PI / 2;
+        if (angle < 0) angle += Math.PI * 2;
+        const pos = angle / (Math.PI * 2);
+        let lastPosIdx = -1;
+        for (let i = 0; i < slices.length; i++) {
+          if (slices[i].frac > 0) {
+            lastPosIdx = i;
+            if (pos >= slices[i].start && pos < slices[i].end) { idx = i; break; }
           }
         }
+        if (idx === -1) idx = lastPosIdx;
       }
-      if (idx === -1) idx = lastPosIdx;
-      if (idx === -1) return null;
+      if (idx === -1) {
+        // 中心 / 环外：显示合计，鼠标扫过也能有反馈
+        if (hotIdx !== -2) {
+          hotIdx = -2;
+          hotPick = { type: 'total', total: rawTotal, count: items.length, top: top.name || '' };
+          slices.forEach((sl) => sl.arc.classList.remove('is-hot', 'is-dim'));
+          hotHtml = tipHtml('本月合计', [
+            { dot: 'accent', label: '支出', value: fmtFull(rawTotal) },
+            { label: '分类', value: `${items.length} 项` },
+            { label: '最高', value: `${top.name || '未分类'} ${topPct}%` },
+          ], css('--accent', '#6ee7b7'));
+        }
+        return { html: hotHtml, pick: hotPick };
+      }
       if (idx !== hotIdx) {
         hotIdx = idx;
         slices.forEach((sl, j) => {
@@ -514,13 +555,14 @@
           sl.arc.classList.toggle('is-dim', j !== idx);
         });
         const sl = slices[idx];
+        hotPick = { type: 'slice', item: sl.item, percent: sl.frac * 100 };
         hotHtml = tipHtml(String(sl.item.name || '未分类'), [
           { label: '金额', value: fmtFull(sl.amt) },
           { label: '占比', value: `${(sl.frac * 100).toFixed(1)}%` },
         ], sl.color);
       }
-      return { html: hotHtml };
-    }, clear);
+      return { html: hotHtml, pick: hotPick };
+    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';
     host.appendChild(s);
@@ -545,7 +587,7 @@
   }
 
   /* 星期分布 */
-  function week(host, items) {
+  function week(host, items, opts) {
     if (!host) return;
     resetHostTip(host);
     if (!items || !items.length) return empty(host);
@@ -605,6 +647,7 @@
       const p = svgPoint(s, e, width, height);
       if (!p || p.x < padL || p.x > width - padR || p.y < padT || p.y > height) return null;
       const idx = Math.max(0, Math.min(items.length - 1, Math.floor((p.x - padL) / step)));
+      const d = items[idx] || {};
       if (idx !== hotIdx) {
         hotIdx = idx;
         cols.forEach((c, j) => {
@@ -612,13 +655,12 @@
           c.bar.classList.toggle('is-dim', j !== idx);
           c.label.classList.toggle('is-hot', j === idx);
         });
-        const d = items[idx];
         hotHtml = tipHtml(String(d.name || ''), [
           { dot: 'accent', label: '支出', value: fmtFull(d.amount) },
         ]);
       }
-      return { html: hotHtml };
-    }, clear);
+      return { html: hotHtml, pick: { type: 'week', name: d.name, amount: Number(d.amount) || 0 } };
+    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';
     host.appendChild(s);
@@ -747,12 +789,12 @@
         }
         hotHtml = tipHtml(`${monthNum}月${idx + 1}日`, rows);
       }
-      return { html: hotHtml };
-    }, clear);
+      return { html: hotHtml, pick: { type: 'day', day: hotIdx + 1, month: monthNum, spent: Number(cum[hotIdx]) || 0, budget } };
+    }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';
     host.appendChild(s);
   }
 
-  window.Charts = { spark, trend, donut, bars, week, pace, money, fmtFull, escapeHtml };
+  window.Charts = { spark, trend, donut, bars, week, pace, money, fmtFull, escapeHtml, hideTip };
 })();
