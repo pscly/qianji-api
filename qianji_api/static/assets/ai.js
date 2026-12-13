@@ -249,6 +249,7 @@
     try {
       const k = await api('/api/v1/ai/knowledge' + (refresh ? '?refresh=true' : ''));
       S.knowledge = k;
+      if (window.QJ && QJ.state) QJ.state.knowledge = k;
       const host = $('#aiKnow');
       if (!k.available) {
         host.innerHTML = `<p class="muted">${esc(k.error || '本地还没有账单缓存')}</p>`;

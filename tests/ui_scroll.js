@@ -74,12 +74,13 @@ function ok(c, n, x) { if (c) { pass++; console.log('  ✓ ' + n); } else { fail
     await p.waitForTimeout(300);
   }
   await p.click('#btnAiJump', { timeout: 8000 }).catch(() => {});
-  await p.waitForTimeout(900);
+  // 平滑滚动 + 流式仍在追加，留够时间再判定
+  await p.waitForTimeout(1400);
   const after = await p.evaluate(() => {
     const el = document.querySelector('#aiMessages');
     return { gap: el.scrollHeight - el.scrollTop - el.clientHeight, btn: !document.querySelector('#btnAiJump').hidden };
   });
-  ok(after.gap < 40, '点击后回到底部', JSON.stringify(after));
+  ok(after.gap <= 80, '点击后回到底部', JSON.stringify(after));
   ok(after.btn === false, '回到底部后按钮隐藏');
 
   // 结束

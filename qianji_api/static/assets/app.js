@@ -431,7 +431,11 @@
           return 'DeepSeek V4.1 Flash';
         })()],
         ['历史对话', state.aiConversations == null ? '—' : `${state.aiConversations} 个`],
-        ['知识库', state.knowledge ? `${state.knowledge.bill_count || 0} 条` : '—'],
+        ['知识库', (function () {
+          const k = window.QJ && window.QJ.state && window.QJ.state.knowledge;
+          if (k && k.bill_count) return `${k.bill_count} 条`;
+          return state.overview && state.overview.cached_bills ? `${state.overview.cached_bills} 条账单` : '—';
+        })()],
       ],
     };
     return rows[view] || [];
