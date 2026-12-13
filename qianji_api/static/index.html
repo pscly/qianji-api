@@ -200,8 +200,19 @@
         <div class="grid trend-grid">
           <article class="card span-2">
             <header class="card-head">
-              <div><h2>近 12 个月趋势</h2><p>月度支出与收入对比</p></div>
-              <div class="legend"><span><i class="swatch exp"></i>支出</span><span><i class="swatch inc"></i>收入</span></div>
+              <div>
+                <h2 id="ovTrendTitle">近 12 个月趋势</h2>
+                <p id="ovTrendSub">支出 / 收入对比 · 悬停看数据，点击看明细</p>
+              </div>
+              <div class="trend-head-right">
+                <div class="seg seg-sm" id="ovTrendRange" role="tablist" aria-label="趋势范围">
+                  <button type="button" data-span="week" role="tab">近一周</button>
+                  <button type="button" data-span="month" role="tab">近一月</button>
+                  <button type="button" data-span="quarter" role="tab">近 3 月</button>
+                  <button type="button" data-span="year" role="tab" class="on" aria-selected="true">近 12 月</button>
+                </div>
+                <div class="legend"><span><i class="swatch exp"></i>支出</span><span><i class="swatch inc"></i>收入</span></div>
+              </div>
             </header>
             <div class="chart chart-lg" id="ovTrend">
               <div class="sk-chart" aria-hidden="true">

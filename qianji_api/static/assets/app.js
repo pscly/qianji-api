@@ -74,6 +74,7 @@
     auditPage: 0,
     loaded: {},
     ovMonth: null,
+    trendSpan: localStorage.getItem('qj-trend-span') || 'year',
     insights: null,
     budget: null,
     auditTotal: null,
@@ -537,6 +538,7 @@
       $('#ovRange').textContent = ov.cached_bills ? `共 ${ov.cached_bills} 条账单 · 同步于 ${relative(ov.last_sync_at)}` : '本地还没有账单缓存';
 
       const months = trend.items || [];
+      if (state.overview) state.overview._months = months;
       const expenseSeries = months.map((m) => m.expense || 0);
       Charts.spark($('#ovSpark'), expenseSeries.length > 1 ? expenseSeries : [0, 0], { height: 68, labels: months.map((m) => m.month) });
 
@@ -573,9 +575,7 @@
 
       const ovMonth = $('#ovMonth').value || monthKey();
       state.ovMonth = ovMonth;
-      Charts.trend($('#ovTrend'), months, {
-        onPick: (p) => drillMonth(p.month),
-      });
+      renderTrend(months);
       const catItems = (cats.items || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0).slice(0, 8);
       Charts.donut($('#ovDonut'), catItems, {
         size: 180,
@@ -632,6 +632,129 @@
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
       });
     });
+  }
+
+  /* ---------- 概览趋势：近一周 / 近一月 / 近 3 月 / 近 12 月 ---------- */
+  const TREND_META = {
+    week: { title: '近一周', sub: '按天 · 悬停看数据，点击看当天明细', days: 7, bucket: 'day' },
+    month: { title: '近一月', sub: '按天 · 悬停看数据，点击看当天明细', days: 30, bucket: 'day' },
+    quarter: { title: '近 3 月', sub: '按周汇总 · 悬停看数据，点击看这一周', days: 91, bucket: 'week' },
+    year: { title: '近 12 个月趋势', sub: '按月 · 悬停看数据，点击看这个月', bucket: 'month' },
+  };
+
+  function isoOf(d) {
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function dayRange(days) {
+    const end = new Date();
+    const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1));
+    return { since: isoOf(start), until: isoOf(end) };
+  }
+
+  function renderTrend(months) {
+    const span = TREND_META[state.trendSpan] ? state.trendSpan : 'year';
+    const meta = TREND_META[span];
+    const title = $('#ovTrendTitle');
+    const sub = $('#ovTrendSub');
+    if (title) title.textContent = meta.title;
+    if (sub) sub.textContent = meta.sub;
+    $$('#ovTrendRange button').forEach((b) => {
+      const on = b.dataset.span === span;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (span === 'year') {
+      const items = (months || []).map((m) => {
+        const b = monthBounds(m.month) || {};
+        return {
+          label: String(m.month || '').slice(2).replace('-', '/'),
+          title: m.month,
+          month: m.month,
+          expense: m.expense || 0,
+          income: m.income || 0,
+          since: b.since,
+          until: b.until,
+        };
+      });
+      Charts.trend($('#ovTrend'), items, { onPick: trendPick });
+      return;
+    }
+    // 按天取数，再视需要聚合成周
+    const range = dayRange(meta.days);
+    const book = state.bookId;
+    api('/api/v1/stats/daily?since=' + range.since + '&until=' + range.until
+      + (book != null ? '&book_id=' + book : ''))
+      .then((r) => {
+        const byDay = {};
+        (r.items || []).forEach((d) => { byDay[String(d.date)] = d; });
+        const items = [];
+        if (meta.bucket === 'day') {
+          const cur = new Date(range.since + 'T00:00:00');
+          for (let i = 0; i < meta.days; i++) {
+            const key = isoOf(cur);
+            const d = byDay[key];
+            items.push({
+              label: `${cur.getMonth() + 1}/${cur.getDate()}`,
+              title: key,
+              month: key,
+              expense: (d && d.expense) || 0,
+              income: (d && d.income) || 0,
+              since: key,
+              until: key,
+            });
+            cur.setDate(cur.getDate() + 1);
+          }
+        } else {
+          // 周聚合：以周一为起点
+          const start = new Date(range.since + 'T00:00:00');
+          const offset = (start.getDay() + 6) % 7;
+          start.setDate(start.getDate() - offset);
+          const end = new Date(range.until + 'T00:00:00');
+          while (start <= end) {
+            const wStart = new Date(start);
+            const wEnd = new Date(start);
+            wEnd.setDate(wEnd.getDate() + 6);
+            let exp = 0;
+            let inc = 0;
+            for (let i = 0; i < 7; i++) {
+              const key = isoOf(new Date(wStart.getFullYear(), wStart.getMonth(), wStart.getDate() + i));
+              const d = byDay[key];
+              if (!d) continue;
+              exp += Number(d.expense) || 0;
+              inc += Number(d.income) || 0;
+            }
+            items.push({
+              label: `${wStart.getMonth() + 1}/${wStart.getDate()}`,
+              title: `${isoOf(wStart)} ~ ${isoOf(wEnd)}`,
+              month: isoOf(wStart),
+              expense: exp,
+              income: inc,
+              since: isoOf(wStart),
+              until: isoOf(wEnd),
+            });
+            start.setDate(start.getDate() + 7);
+          }
+        }
+        Charts.trend($('#ovTrend'), items, { onPick: trendPick });
+      })
+      .catch(() => {
+        $('#ovTrend').innerHTML = '<div class="chart-empty">趋势数据加载失败</div>';
+      });
+  }
+
+  function trendPick(p) {
+    if (!p) return;
+    if (p.since && p.until) {
+      const same = p.since === p.until;
+      gotoBills({
+        since: p.since,
+        until: p.until,
+        note: same ? `已切到 ${p.since} 的账单` : `已切到 ${p.since} ~ ${p.until} 的账单`,
+      });
+      return;
+    }
+    if (p.month) drillMonth(p.month);
   }
 
   function monthKey() {
@@ -1476,6 +1599,15 @@
     $('#budgetMonth').addEventListener('change', loadBudget);
     $('#auditPrev').onclick = () => { if (state.auditPage > 0) { state.auditPage--; renderHistory(); } };
     $('#auditNext').onclick = () => { state.auditPage++; renderHistory(); };
+    $$('#ovTrendRange button').forEach((b) => b.addEventListener('click', () => {
+      const span = b.dataset.span;
+      if (!TREND_META[span] || span === state.trendSpan) return;
+      state.trendSpan = span;
+      localStorage.setItem('qj-trend-span', span);
+      const months = ((state.overview && state.overview._months) || []);
+      renderTrend(months);
+      window.Charts && window.Charts.hideTip();
+    }));
     $('#ovMonth').addEventListener('change', () => {
       const m = $('#ovMonth').value;
       api('/api/v1/stats/monthly?month=' + encodeURIComponent(m)).then((r) => {
@@ -1592,6 +1724,7 @@
     api, qs, state, toast, setView, money, yuan, esc, toDate, toDateTime, relative,
     refreshAll, loadOverview, openBill, closeDrawer, showGate, monthKey,
     legend: renderCatLegend, drillCategory, drillMonth, drillDay, bindNavTips,
+    renderTrend,
   };
 
   document.addEventListener('DOMContentLoaded', boot);

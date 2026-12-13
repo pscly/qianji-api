@@ -380,12 +380,16 @@
         }, s);
         bars.push(ri);
       }
+      // 标签按可用宽度抽稀：30 天/13 周的横轴不会糊成一团
+      const labelGap = Math.max(1, Math.ceil(items.length / Math.max(2, Math.floor(innerW / 46))));
+      const showLabel = i % labelGap === 0 || i === items.length - 1;
       const label = el('text', {
         x: cx, y: height - 6, 'text-anchor': 'middle',
         fill: css('--muted', '#8b94a3'), 'font-size': '10', class: 'chart-x',
+        opacity: showLabel ? '1' : '0',
       }, s);
-      label.textContent = String(d.month || '').slice(2).replace('-', '/');
-      cols.push({ bars, label });
+      label.textContent = d.label != null ? String(d.label) : String(d.month || '').slice(2).replace('-', '/');
+      cols.push({ bars, label, showLabel });
     });
 
     const hits = el('g', { class: 'chart-hits' }, s);
@@ -430,16 +434,17 @@
             b.classList.toggle('is-dim', !hot);
           });
           c.label.classList.toggle('is-hot', hot);
+          c.label.setAttribute('opacity', hot || c.showLabel ? '1' : '0');
         });
         const netTone = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : '';
         const netDot = net > 0.00005 ? 'inc' : net < -0.00005 ? 'exp' : 'muted';
-        hotHtml = tipHtml(String(d.month || ''), [
+        hotHtml = tipHtml(String(d.title || d.month || ''), [
           { dot: 'exp', label: '支出', value: fmtFull(exp) },
           { dot: 'inc', label: '收入', value: fmtFull(inc) },
           { dot: netDot, label: '结余', value: fmtFull(net, true), tone: netTone, sep: true },
         ]);
       }
-      return { html: hotHtml, pick: { type: 'month', month: d.month, expense: exp, income: inc, net } };
+      return { html: hotHtml, pick: { type: 'range', month: d.month, label: d.label || d.month, since: d.since, until: d.until, expense: exp, income: inc, net } };
     }, clear, (opts && opts.onPick) ? ((pick) => opts.onPick(pick)) : null);
 
     host.innerHTML = '';

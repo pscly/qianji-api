@@ -3436,3 +3436,31 @@ svg.chart-svg .chart-hit-donut .chart-hit-ring { pointer-events: stroke; }
   transition: opacity 150ms, transform 150ms;
 }
 .insight-grid .insight:hover i { opacity: 1; transform: none; color: var(--accent); }
+
+/* ---------- 趋势卡范围切换 ---------- */
+.trend-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.seg-sm { padding: 2px; }
+.seg-sm button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 7px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.seg-sm button.on {
+  color: var(--text);
+  background: var(--panel-hover);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+}
+.seg-sm button:hover { color: var(--text); }
+@media (max-width: 900px) {
+  .trend-head-right { width: 100%; justify-content: space-between; }
+  .seg-sm button { padding: 0 8px; font-size: 10.5px; }
+}
