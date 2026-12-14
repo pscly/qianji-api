@@ -687,49 +687,50 @@
   }
 
   /* 各种跨度对应的起止日期（自然周 / 自然月 / 自然年，其余按天数往前推） */
+  /* 区间只到「今天」为止：本月/本周/今年这类还没过完的周期，
+     不再把未来日期画进图表（以前会出现 12/20 这种还没到的空柱子）。 */
   function spanRange(kind) {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const clampToday = (e) => (e > today ? today : e);
     if (kind === 'lastweek') {
       const s = startOfWeek(today);
       s.setDate(s.getDate() - 7);
       const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
-      return { since: isoOf(s), until: isoOf(e) };
+      return { since: isoOf(s), until: isoOf(e), complete: true };
     }
     if (kind === 'lastmonth') {
       const s = new Date(now.getFullYear(), now.getMonth() - 1, 1);
       const e = new Date(now.getFullYear(), now.getMonth(), 0);
-      return { since: isoOf(s), until: isoOf(e) };
+      return { since: isoOf(s), until: isoOf(e), complete: true };
     }
     if (kind === 'week') {
       const s = startOfWeek(today);
-      const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
-      return { since: isoOf(s), until: isoOf(e) };
+      const full = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+      return { since: isoOf(s), until: isoOf(clampToday(full)), complete: full <= today };
     }
     if (kind === 'month') {
       const s = new Date(now.getFullYear(), now.getMonth(), 1);
-      const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-      return { since: isoOf(s), until: isoOf(e) };
+      const full = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { since: isoOf(s), until: isoOf(clampToday(full)), complete: full <= today };
     }
     if (kind === 'year') {
-      return { since: `${now.getFullYear()}-01-01`, until: `${now.getFullYear()}-12-31` };
+      return { since: `${now.getFullYear()}-01-01`, until: isoOf(today), complete: false };
     }
     if (kind === 'year12') {
       const s = new Date(now.getFullYear(), now.getMonth() - 11, 1);
-      const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-      return { since: isoOf(s), until: isoOf(e) };
+      return { since: isoOf(s), until: isoOf(today), complete: false };
     }
-    // quarter：含本月在内往前 3 个自然月
+    // quarter：含本月在内往前 3 个自然月，同样截到今天
     const s = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    return { since: isoOf(s), until: isoOf(e) };
+    return { since: isoOf(s), until: isoOf(today), complete: false };
   }
 
   /* 净资产曲线：跟随趋势卡的跨度 / 粒度 */
   function renderSpark(items, meta) {
     const host = $('#ovSpark');
     if (!host) return;
-    if (!items || items.length < 2) {
+    if (!items || !items.length) {
       host.innerHTML = '<div class="chart-empty">这段区间还没有账单</div>';
       return;
     }
@@ -760,7 +761,21 @@
       .then((r) => {
         if (token !== trendRenderToken) return;
         const items = (r.items || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0);
-        const top = items.slice(0, 8);
+        // 超过 8 项时把长尾并成「其它」：环形图合计必须等于区间总支，不能只统计前 8 名
+        const MAX_SLICES = 8;
+        let top = items.slice(0, MAX_SLICES);
+        if (items.length > MAX_SLICES) {
+          const rest = items.slice(MAX_SLICES);
+          const sum = rest.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+          const count = rest.reduce((acc, c) => acc + (Number(c.count) || 0), 0);
+          top = top.concat([{
+            name: `其它 ${rest.length} 项`,
+            amount: Math.round(sum * 100) / 100,
+            count,
+            type: 0,
+            cateids: rest.flatMap((c) => c.cateids || (c.cateid != null ? [c.cateid] : [])),
+          }]);
+        }
         Charts.donut(host, top, {
           size: 180,
           totalLabel: `${meta.title}合计`,
@@ -795,7 +810,12 @@
     const title = $('#ovTrendTitle');
     const sub = $('#ovTrendSub');
     if (title) title.textContent = meta.title;
-    if (sub) sub.textContent = `${GRAN_LABEL[gran]} · 悬停看数据，点击看明细`;
+    if (sub) {
+      const rangeNow = spanRange(meta.days);
+      const partial = !rangeNow.complete;
+      sub.textContent = `${GRAN_LABEL[gran]} · 悬停看数据，点击看明细`
+        + (partial ? ` · 截至 ${rangeNow.until.slice(5).replace('-', '/')}` : '');
+    }
 
     $$('#ovTrendRange button').forEach((b) => {
       const on = b.dataset.span === spanKey;

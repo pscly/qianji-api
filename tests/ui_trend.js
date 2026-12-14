@@ -30,9 +30,10 @@ function ok(c, name, extra) {
   await page.waitForTimeout(2400);
 
   const spans = [
-    ['week', '本周', 7, 'day'],
-    ['month', '本月', 28, 'day'],
-    ['quarter', '近 3 月', 89, 'day'],
+    // 4.7.1 起区间截到今天：本周 1–7 根、本月 1–31 根、近 3 月约 60–92 根
+    ['week', '本周', 1, 'day'],
+    ['month', '本月', 7, 'day'],
+    ['quarter', '近 3 月', 30, 'day'],
     ['year', '今年', 12, 'week'],
     ['year12', '近 12 月', 12, 'month'],
   ];

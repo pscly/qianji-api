@@ -15,13 +15,14 @@ function ok(c, name, extra) {
 }
 
 const SPANS = [
+  // 区间已截到「今天」：进行中的周期柱数会少于自然周期长度
   { key: 'lastweek', title: '上周', grans: ['day'], minBars: 7, maxBars: 7 },
-  { key: 'week', title: '本周', grans: ['day'], minBars: 7, maxBars: 7 },
+  { key: 'week', title: '本周', grans: ['day'], minBars: 1, maxBars: 7 },
   { key: 'lastmonth', title: '上月', grans: ['day', 'week'], minBars: 4, maxBars: 31 },
-  { key: 'month', title: '本月', grans: ['day', 'week'], minBars: 4, maxBars: 31 },
+  { key: 'month', title: '本月', grans: ['day', 'week'], minBars: 1, maxBars: 31 },
   { key: 'quarter', title: '近 3 月', grans: ['day', 'week', 'month'], minBars: 3, maxBars: 92 },
-  { key: 'year', title: '今年', grans: ['week', 'month'], minBars: 12, maxBars: 53 },
-  { key: 'year12', title: '近 12 月', grans: ['week', 'month'], minBars: 12, maxBars: 53 },
+  { key: 'year', title: '今年', grans: ['week', 'month'], minBars: 12, maxBars: 56 },
+  { key: 'year12', title: '近 12 月', grans: ['week', 'month'], minBars: 12, maxBars: 56 },
 ];
 
 (async () => {
@@ -78,7 +79,7 @@ const SPANS = [
       st = await state();
       ok(st.gran === gran, `${span.title}·${gran}：粒度选中`, String(st.gran));
       ok(/悬停看数据/.test(st.sub), `${span.title}·${gran}：副标题带说明`, st.sub);
-      ok(st.bars >= 2 && st.bars <= 140, `${span.title}·${gran}：柱子数量合理`, 'bars=' + st.bars);
+      ok(st.bars >= span.minBars && st.bars <= span.maxBars, `${span.title}·${gran}：柱子数量合理`, 'bars=' + st.bars);
 
       // 悬停
       const box = await page.locator('#ovTrend').boundingBox();

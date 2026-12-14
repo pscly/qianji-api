@@ -343,12 +343,14 @@
     const st = bindCardHost(host);
     const width = Math.max(host.clientWidth || 240, 120);
     const height = o.height || 64;
-    const series = (values || []).map((v) => Number(v) || 0);
-    if (series.length < 2) {
+    let series = (values || []).map((v) => Number(v) || 0);
+    if (!series.length) {
       st.current = null;
       host.removeAttribute('data-chart-ready');
       return empty(host);
     }
+    // 周期刚开始时可能只有 1 天：复制成两点画一条平线，仍然可以悬停看数
+    if (series.length === 1) series = [series[0], series[0]];
     const labels = Array.isArray(o.labels) ? o.labels : null;
     const pad = 8;
     const min = Math.min(...series);
