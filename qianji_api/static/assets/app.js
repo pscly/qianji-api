@@ -334,11 +334,16 @@
     const ovMonth = $('#ovMonth');
     const now = new Date();
     const months = [];
-    for (let i = 0; i < 12; i++) {
+    // 近 24 个月：跨年对比时能选到去年同期
+    for (let i = 0; i < 24; i++) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
     }
+    // 保留用户正在看的月份（fillSelects 会因刷新被重新调用）
+    const keep = state.ovMonth && months.includes(state.ovMonth) ? state.ovMonth : monthKey();
     ovMonth.innerHTML = months.map((m) => `<option value="${m}">${m.replace('-', ' 年 ')} 月</option>`).join('');
+    ovMonth.value = keep;
+    state.ovMonth = keep;
   }
 
   /* ---------- 图表点击下钻 ---------- */
@@ -584,7 +589,10 @@
 
       const tm = ov.this_month || {};
       const tmPrev = months.length > 1 ? months[months.length - 2] : null;
-      $('#ovMonthLabel').textContent = ov.month ? ov.month.replace('-', ' 年 ') + ' 月' : '—';
+      const ovMonth = $('#ovMonth').value || monthKey();
+      state.ovMonth = ovMonth;
+      // 概览卡展示的月份就是下拉框里选中的月份（不是刷新后强行回到本月）
+      $('#ovMonthLabel').textContent = ovMonth.replace('-', ' 年 ') + ' 月';
       $('#ovExpense').textContent = yuan(tm.expense);
       $('#ovIncome').textContent = yuan(tm.income);
       $('#ovNet').textContent = signed(tm.net);
@@ -613,9 +621,8 @@
         $('#ovBudgetLine').hidden = true;
       }
 
-      const ovMonth = $('#ovMonth').value || monthKey();
-      state.ovMonth = ovMonth;
-      renderTrend(months); // 趋势 / 净资产曲线 / 支出构成 都由这里按当前跨度驱动
+      renderTrend(); // 趋势 / 净资产曲线 / 支出构成 都由这里按当前跨度 + 月份驱动
+      if (ovMonth !== monthKey()) applyMonthSummary(ovMonth);
 
       renderBillList($('#ovRecent'), recent.items || []);
 
@@ -714,6 +721,16 @@
       const full = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       return { since: isoOf(s), until: isoOf(clampToday(full)), complete: full <= today };
     }
+    // 'YYYY-MM'：概览「本月收支」选的任意月份。已结束的月份给整月，当月截到今天，未来月份截到月初（无数据）
+    if (/^\d{4}-\d{2}$/.test(String(kind))) {
+      const p = String(kind).split('-').map(Number);
+      const s = new Date(p[0], p[1] - 1, 1);
+      const full = new Date(p[0], p[1], 0);
+      const startKey = `${pad(p[0])}-${pad(p[1])}`;
+      const todayKey = monthKey();
+      if (startKey > todayKey) return { since: isoOf(s), until: isoOf(s), complete: false };
+      return { since: isoOf(s), until: isoOf(full > today ? today : full), complete: full <= today };
+    }
     if (kind === 'year') {
       return { since: `${now.getFullYear()}-01-01`, until: isoOf(today), complete: false };
     }
@@ -751,11 +768,10 @@
   }
 
   /* 支出构成：跟随趋势卡的区间（分类占比按区间聚，不再固定本月） */
-  function renderDonutFor(range, meta) {
+  function renderDonutFor(range, meta, book) {
     const host = $('#ovDonut');
     if (!host) return;
     const token = trendRenderToken;
-    const book = state.bookId;
     api('/api/v1/stats/by-category?since=' + range.since + '&until=' + range.until
       + (book != null ? '&book_id=' + book : ''))
       .then((r) => {
@@ -799,24 +815,138 @@
 
   let trendRenderToken = 0;
 
-  function renderTrend(months) {
-    const token = ++trendRenderToken;
+  /* 本月收支卡切月：只更新卡片本身（金额、日均、笔数、预算进度）+ 环形图。
+     下方趋势由 renderTrend() 统一刷新，这里不再碰（以前这里会把环图重置成本月分类，和趋势不同步） */
+  function applyMonthSummary(m) {
+    const reqMonth = () => ($('#ovMonth') ? ($('#ovMonth').value || monthKey()) : monthKey());
+    if (m !== reqMonth()) return;
+    api('/api/v1/stats/monthly?month=' + encodeURIComponent(m)).then((r) => {
+      if (m !== reqMonth()) return; // 请求返回前又切了月份：丢弃旧响应
+      $('#ovMonthLabel').textContent = m.replace('-', ' 年 ') + ' 月';
+      $('#ovExpense').textContent = yuan(r.expense);
+      $('#ovIncome').textContent = yuan(r.income);
+      $('#ovNet').textContent = signed(r.net);
+      $('#ovCount').textContent = (r.count || 0) + ' 笔';
+      const y = Number(m.slice(0, 4));
+      const mo = Number(m.slice(5, 7));
+      const now = new Date();
+      const isCur = m === monthKey();
+      const dim = isCur ? now.getDate() : new Date(y, mo, 0).getDate();
+      $('#ovDaily').textContent = yuan((r.expense || 0) / Math.max(1, dim));
+      // 预算进度跟着月份
+      api('/api/v1/budget?year=' + y + '&month=' + mo).then((b) => {
+        const totalBudget = (b && b.total_budget) || 0;
+        if (totalBudget > 0) {
+          $('#ovBudgetLine').hidden = false;
+          const used = b.total_used || 0;
+          const p = Math.min(100, (used / totalBudget) * 100);
+          $('#ovBudgetText').textContent = `${yuan(used)} / ${yuan(totalBudget)}`;
+          $('#ovBudgetFill').style.width = p + '%';
+          $('#ovBudgetFill').className = p >= 100 ? 'over' : p >= 80 ? 'near' : '';
+        } else {
+          $('#ovBudgetLine').hidden = true;
+        }
+      }).catch(() => {});
+    }).catch((e) => toast('月度汇总失败：' + e.message, 'err'));
+  }
+
+  /* 本月收支卡里选中的月份（YYYY-MM）。没选过或是当月时视为「正在看本月」，
+     下方趋势用「本月 / 今年 / 近 12 月」这些自然周期档；选了别的月份就固定用该月。 */
+  function ovMonthKey() {
+    const v = $('#ovMonth') ? $('#ovMonth').value : '';
+    return /^\d{4}-\d{2}$/.test(v || '') ? v : monthKey();
+  }
+
+  /* 当前生效的趋势跨度：{ key, title, days, grans, def }
+     - 上方月份是本月（或没选）时，趋势就是用户自己选的跨度，默认「近 12 月」到本月
+     - 上方月份选了别的月份时，趋势锚定到那个月：
+         本月       → 该月整月（当月截到今天）
+         上月       → 该月上一个月
+         今年       → 该月所在年份
+         近 12 月   → 截至该月的近 12 个自然月
+       近 3 月 / 本周 / 上周 是相对「今天」的滚动窗口，与月份无关，保持原样 */
+  function currentTrendMeta() {
+    const ovMonth = ovMonthKey();
+    const isCur = ovMonth === monthKey();
     const spanKey = TREND_META[state.trendSpan] ? state.trendSpan : 'year12';
-    const meta = TREND_META[spanKey];
+    const base = TREND_META[spanKey];
+    const label = ovMonth.replace('-', ' 年 ') + ' 月';
+    if (!isCur) {
+      const y = Number(ovMonth.slice(0, 4));
+      if (spanKey === 'month') return { key: 'month', title: label, days: ovMonth, grans: ['day', 'week'], def: 'day' };
+      if (spanKey === 'lastmonth') {
+        const p = shiftMonth(ovMonth, -1);
+        return { key: 'lastmonth', title: `上月（${p.replace('-', ' 年 ')} 月）`, days: p, grans: ['day', 'week'], def: 'day' };
+      }
+      if (spanKey === 'year') return { key: 'year', title: `${y} 年`, days: 'year', anchor: y, grans: ['week', 'month'], def: 'month' };
+      if (spanKey === 'year12') return { key: 'year12', title: `近 12 月 · 至 ${label}`, days: 'year12', anchor: ovMonth, grans: ['week', 'month'], def: 'month' };
+    }
+    return { key: spanKey, title: base.title, days: base.days === 'month' ? ovMonth : base.days, grans: base.grans, def: base.def };
+  }
+
+  function shiftMonth(month, delta) {
+    const [y, m] = String(month).split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  }
+
+  /* 把趋势跨度换成实际的 since/until 区间 */
+  function spanRangeFor(meta) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (meta.days === 'year' && meta.anchor) {
+      // 年份锚定到上方月份：整年，若包含今天则截到今天，未来年份只剩一天（无数据）
+      const s = new Date(meta.anchor, 0, 1);
+      const full = new Date(meta.anchor, 11, 31);
+      return { since: isoOf(s), until: isoOf(full > today ? today : full), complete: full <= today };
+    }
+    if (meta.days === 'year12' && meta.anchor) {
+      const s = shiftMonth(meta.anchor, -11);
+      const e = monthEndOf(meta.anchor);
+      const eDate = new Date(e + 'T00:00:00');
+      return {
+        since: `${s}-01`,
+        until: eDate > today ? isoOf(today) : e,
+        complete: eDate <= today,
+      };
+    }
+    return spanRange(meta.days);
+  }
+
+  function monthEndOf(month) {
+    const [y, m] = String(month).split('-').map(Number);
+    const last = new Date(y, m, 0);
+    return isoOf(last);
+  }
+
+  /* 趋势卡自带的「跨度」按钮点下去就是看自然周期（与上方月份选择脱钩，回到默认当期） */
+  function renderTrend() {
+    const token = ++trendRenderToken;
+    const meta = currentTrendMeta();
+    meta.ovMonth = ovMonthKey();
+    const spanKey = meta.key;
     // 粒度：不被该跨度允许时回落到默认粒度
     let gran = meta.grans.includes(state.trendGran) ? state.trendGran : meta.def;
     state.trendGran = gran;
     const host = $('#ovTrend');
     const title = $('#ovTrendTitle');
     const sub = $('#ovTrendSub');
+    const range = spanRangeFor(meta);
+    const reqMonth = meta.ovMonth;
     if (title) title.textContent = meta.title;
     if (sub) {
-      const rangeNow = spanRange(meta.days);
-      const partial = !rangeNow.complete;
+      const partial = !range.complete;
       sub.textContent = `${GRAN_LABEL[gran]} · 悬停看数据，点击看明细`
-        + (partial ? ` · 截至 ${rangeNow.until.slice(5).replace('-', '/')}` : '');
+        + (partial ? ` · 截至 ${range.until.slice(5).replace('-', '/')}` : '');
     }
 
+    // 「本月」按钮在选了历史月份时改写成「该月」（如 10 月），避免标题/按钮字面错位
+    const monthBtn = $('#ovSpanMonth');
+    if (monthBtn) {
+      const ovm = meta.ovMonth || ovMonthKey();
+      monthBtn.textContent = spanKey === 'month' && ovm !== monthKey()
+        ? ovm.slice(5, 7).replace(/^0/, '') + ' 月' : '本月';
+    }
     $$('#ovTrendRange button').forEach((b) => {
       const on = b.dataset.span === spanKey;
       b.classList.toggle('on', on);
@@ -831,19 +961,19 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
 
-    const range = spanRange(meta.days);
     const book = state.bookId;
     api('/api/v1/stats/daily?since=' + range.since + '&until=' + range.until
       + (book != null ? '&book_id=' + book : ''))
       .then((r) => {
         if (token !== trendRenderToken) return;
+        if (reqMonth !== ovMonthKey()) return; // 月份已变：等新的请求结果
         const byDay = {};
         (r.items || []).forEach((d) => { byDay[String(d.date)] = d; });
         const items = buildBuckets(range, gran, byDay);
-        Charts.trend(host, items, { onPick: trendPick });
+        Charts.trend(host, items, { onPick: trendPick, summaryLabel: `${meta.title}支出` });
         // 净资产曲线与支出构成跟随同一跨度 / 粒度
         renderSpark(items, meta);
-        renderDonutFor(range, meta);
+        renderDonutFor(range, meta, book);
       })
       .catch(() => {
         if (token !== trendRenderToken) return;
@@ -1801,13 +1931,21 @@
     $('#auditNext').onclick = () => { state.auditPage++; renderHistory(); };
     $$('#ovTrendRange button').forEach((b) => b.addEventListener('click', () => {
       const span = b.dataset.span;
-      if (!TREND_META[span] || span === state.trendSpan) return;
+      if (!TREND_META[span]) return;
+      // 上方月份是历史月时点跨度：先回到本月，再看这个跨度。
+      // 正在看本月时，跨度按钮本身就是自然周期，区间天然一致
+      const cur = monthKey();
+      if ($('#ovMonth').value !== cur) {
+        $('#ovMonth').value = cur;
+        state.ovMonth = cur;
+        applyMonthSummary(cur);
+      }
+      if (span === state.trendSpan) { window.Charts && window.Charts.hideTip(); renderTrend(); return; }
       state.trendSpan = span;
       localStorage.setItem('qj-trend-span', span);
-      const months = ((state.overview && state.overview._months) || []);
       // 先清理旧提示再渲染，避免同步切回后把重绘自愈出来的 tooltip 误隐藏
       window.Charts && window.Charts.hideTip();
-      renderTrend(months);
+      renderTrend();
     }));
     $$('#ovTrendGran button').forEach((b) => b.addEventListener('click', () => {
       const gran = b.dataset.gran;
@@ -1815,28 +1953,15 @@
       state.trendGran = gran;
       localStorage.setItem('qj-trend-gran', gran);
       window.Charts && window.Charts.hideTip();
-      renderTrend((state.overview && state.overview._months) || []);
+      renderTrend();
     }));
     $('#ovMonth').addEventListener('change', () => {
       const m = $('#ovMonth').value;
-      api('/api/v1/stats/monthly?month=' + encodeURIComponent(m)).then((r) => {
-        $('#ovMonthLabel').textContent = m.replace('-', ' 年 ') + ' 月';
-        $('#ovExpense').textContent = yuan(r.expense);
-        $('#ovIncome').textContent = yuan(r.income);
-        $('#ovNet').textContent = signed(r.net);
-        $('#ovCount').textContent = (r.count || 0) + ' 笔';
-        const mc = (r.by_category || []).filter((c) => Number(c.type) === 0 && Number(c.amount) > 0);
-        state.ovMonth = m;
-        Charts.donut($('#ovDonut'), mc.slice(0, 8), {
-          size: 180,
-          onPick: (p) => {
-            if (p.type === 'total') drillMonth(m);
-            else drillCategory(p.item, m);
-          },
-        });
-        $('#ovCatHint').textContent = m.replace('-', ' 年 ') + ' 月分类占比';
-        renderCatLegend(mc.slice(0, 6), m);
-      }).catch((e) => toast('月度汇总失败：' + e.message, 'err'));
+      state.ovMonth = m;
+      // 下方趋势卡跟着月份走：跨度按钮保持当前选择，但区间锚定到所选月
+      applyMonthSummary(m);
+      window.Charts && window.Charts.hideTip();
+      renderTrend();
     });
 
     $('#drawerMask').onclick = closeDrawer;
